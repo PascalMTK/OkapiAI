@@ -213,7 +213,7 @@ def base_files():
 
 def train(speaker: str, epochs: int, batch: int, resume: bool = False, lr: float = 5e-5,
           freeze_text: Optional[bool] = None, fp16: bool = False, start_from: Optional[str] = None,
-          save_step: int = 500) -> None:
+          save_step: int = 500, keep: int = 3) -> None:
     lang = lang_of(speaker)
     if freeze_text is None:   # nouvelle langue : le lecteur de texte doit apprendre ses sons
         freeze_text = lang == "ln"
@@ -254,9 +254,9 @@ def train(speaker: str, epochs: int, batch: int, resume: bool = False, lr: float
     # données suffisaient à rendre la voix à moitié incompréhensible (52 % de lettres fausses).
     config.model_args.freeze_encoder = freeze_text
     # Points de sauvegarde réguliers : `check` choisit celui qui se comprend le mieux
-    config.print_step, config.save_step, config.save_n_checkpoints = 25, save_step, 3
+    config.print_step, config.save_step, config.save_n_checkpoints = 25, save_step, keep
     config.save_best_after = save_step
-    config.num_loader_workers = config.num_eval_loader_workers = 0   # Windows
+    config.num_loader_workers = config.num_eval_loader_workers = 0 if os.name == "nt" else 2
     config.max_audio_len = 12 * RATE                # évite de saturer les 4 Go de VRAM
     # en symboles (avec les « blancs » insérés entre les lettres) : les versets bibliques dépassent 400
     config.max_text_len = 1000                      # la config d'origine met None, refusé par coqui-tts 0.28
@@ -349,8 +349,63 @@ MAX_CER = 0.12   # au-delà, la voix est jugée trop difficile à comprendre
 ASR_URL = "http://127.0.0.1:8000/api/voice/transcribe"
 
 
-def _asr(wav_bytes: bytes, lang: str = "ln") -> str:
-    """Ce que la reconnaissance vocale d'OkapiAI (backend lancé) entend dans un WAV."""
+_LOCAL_ASR = {}
+
+
+def _local_asr(wav_bytes: bytes, lang: str) -> str:
+    """Même reconnaissance que le site, chargée ici (Kaggle, ou backend arrêté) :
+    MMS « lin » + adaptateur affiné pour le lingala, Whisper tshiluba pour le tshiluba."""
+    import io
+    import numpy as np
+    import soundfile as sf
+    import torch
+    import torchaudio
+    audio, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32")
+    audio = torchaudio.functional.resample(torch.from_numpy(audio), sr, 16000).numpy()
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    if lang == "lua":
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+        if "lua" not in _LOCAL_ASR:
+            local = ROOT / "backend" / "models" / "whisper-tshiluba"
+            src = os.getenv("OKAPI_ASR_LUA_MODEL") or (str(local) if local.is_dir() else "abdouaziiz/tshiluba")
+            _LOCAL_ASR["lua"] = (WhisperProcessor.from_pretrained(src),
+                                 WhisperForConditionalGeneration.from_pretrained(src).to(dev).eval())
+        proc, model = _LOCAL_ASR["lua"]
+        feats = proc(audio, sampling_rate=16000, return_tensors="pt").input_features.to(dev)
+        with torch.inference_mode():
+            ids = model.generate(feats, language="fr", task="transcribe", max_new_tokens=200)
+        return proc.batch_decode(ids, skip_special_tokens=True)[0].strip()
+    from transformers import AutoProcessor, Wav2Vec2ForCTC
+    if "ln" not in _LOCAL_ASR:
+        local = ROOT / "backend" / "models" / "mms-1b-all"
+        src = os.getenv("OKAPI_MMS_DIR") or (str(local) if (local / "model.safetensors").exists() else "facebook/mms-1b-all")
+        proc = AutoProcessor.from_pretrained(src, target_lang="lin")
+        model = Wav2Vec2ForCTC.from_pretrained(src, target_lang="lin", ignore_mismatched_sizes=True)
+        adapter = ROOT / "backend" / "models" / "mms-lin-affine" / "adapter.lin.safetensors"
+        if adapter.exists():
+            from safetensors.torch import load_file
+            model.load_state_dict({k: v.float() for k, v in load_file(str(adapter)).items()}, strict=False)
+        _LOCAL_ASR["ln"] = (proc, model.to(dev).eval())
+    proc, model = _LOCAL_ASR["ln"]
+    x = proc(audio, sampling_rate=16000, return_tensors="pt").input_values.to(dev)
+    with torch.inference_mode():
+        return proc.decode(model(x).logits[0].argmax(-1)).strip()
+
+
+def _asr(wav_bytes: bytes, lang: str = "ln", how: str = "auto") -> str:
+    """Ce que la reconnaissance vocale d'OkapiAI entend dans un WAV : celle du site (backend lancé)
+    ou, si le site ne répond pas (ou --asr local), la même chargée dans ce processus."""
+    if how == "local":
+        return _local_asr(wav_bytes, lang)
+    try:
+        return _site_asr(wav_bytes, lang)
+    except OSError:
+        if how == "site":
+            raise
+        return _local_asr(wav_bytes, lang)
+
+
+def _site_asr(wav_bytes: bytes, lang: str = "ln") -> str:
     import urllib.request
     import uuid
     b = uuid.uuid4().hex
@@ -372,9 +427,10 @@ def _cer(ref: str, hyp: str) -> float:
     return d[-1] / len(ref)
 
 
-def check(speaker: str) -> None:
+def check(speaker: str, how: str = "auto", pick: str = "latest", also: Optional[list] = None) -> None:
     """Fait écouter chaque sauvegarde du dernier entraînement par la reconnaissance vocale et
-    valide la plus récente qui se comprend bien (approved_model.pth, servie par voice_server)."""
+    valide la plus récente (--pick best : la mieux comprise) qui se comprend bien
+    (approved_model.pth, servie par voice_server). --also : voix à noter pour comparer, sans les valider."""
     import io
     import wave
     import numpy as np
@@ -383,7 +439,7 @@ def check(speaker: str) -> None:
     run = latest_run(speaker)
     cands = sorted(run.glob("checkpoint_*.pth"), key=lambda p: int(p.stem.split("_")[1]))
     scores = {}
-    for ck in cands:
+    for ck in [Path(a) for a in also or []] + cands:
         synth = Synthesizer(tts_checkpoint=str(ck), tts_config_path=str(run / "config.json"),
                             use_cuda=torch.cuda.is_available())
         errs = []
@@ -396,7 +452,7 @@ def check(speaker: str) -> None:
                 w.setsampwidth(2)
                 w.setframerate(synth.output_sample_rate)
                 w.writeframes((np.clip(wav, -1, 1) * 32767).astype("<i2").tobytes())
-            errs.append(_cer(s, _asr(buf.getvalue(), lang_of(speaker))))
+            errs.append(_cer(s, _asr(buf.getvalue(), lang_of(speaker), how)))
         scores[ck.name] = sum(errs) / len(errs)
         print(f"{ck.name:22} lettres mal comprises : {scores[ck.name]:.0%}", flush=True)
         del synth
@@ -406,7 +462,8 @@ def check(speaker: str) -> None:
     if not ok:
         print(f"Aucune sauvegarde sous {MAX_CER:.0%} : la voix d'origine reste utilisée.")
         return
-    best = ok[-1]  # la plus entraînée parmi celles qui se comprennent : la plus proche du locuteur
+    # la plus entraînée parmi celles qui se comprennent (la plus proche du locuteur), ou la mieux comprise
+    best = min(ok, key=lambda c: scores[c.name]) if pick == "best" else ok[-1]
     state = torch.load(best, map_location="cpu", weights_only=False)
     torch.save({"model": state["model"], "config": state.get("config"), "step": state.get("step")},
                run / "approved_model.pth")
@@ -431,10 +488,16 @@ if __name__ == "__main__":
     ap.add_argument("--fp16", action="store_true", help="calcul rapide en demi-précision")
     ap.add_argument("--from", dest="start_from", help="train : repartir de cette sauvegarde (.pth)")
     ap.add_argument("--save-step", type=int, default=500, help="train : une sauvegarde tous les N pas")
+    ap.add_argument("--keep", type=int, default=3, help="train : nombre de sauvegardes gardées")
+    ap.add_argument("--asr", choices=["auto", "site", "local"], default="auto",
+                    help="check : reconnaissance du site (backend lancé) ou chargée localement")
+    ap.add_argument("--pick", choices=["latest", "best"], default="latest",
+                    help="check : valider la plus entraînée sous le seuil, ou la mieux comprise")
+    ap.add_argument("--also", nargs="*", help="check : autres voix (.pth) à noter pour comparer")
     a = ap.parse_args()
     {"prepare": lambda: prepare(a.speaker, a.max_clips),
      "train": lambda: _with_gpu(a.speaker, lambda: train(a.speaker, a.epochs, a.batch, a.resume, a.lr,
                                                              False if a.no_freeze else None, a.fp16,
-                                                             a.start_from, a.save_step)),
-     "check": lambda: check(a.speaker),
+                                                             a.start_from, a.save_step, a.keep)),
+     "check": lambda: check(a.speaker, a.asr, a.pick, a.also),
      "sample": lambda: sample(a.speaker)}[a.step]()

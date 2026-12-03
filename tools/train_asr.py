@@ -6,6 +6,7 @@ Seul l'adaptateur de langue (≈2 M paramètres + tête de sortie) est entraîn�
   python tools/train_asr.py eval                      # WER/CER de l'adaptateur d'origine sur LRSC test
   python tools/train_asr.py eval --adapter affine     # idem avec l'adaptateur affiné
   python tools/train_asr.py train --epochs 4          # affinage (sauvegarde le meilleur sur validation)
+  python tools/train_asr.py train --init affine --augment --epochs 6   # poursuit l'adaptateur affiné
 
 L'adaptateur affiné est écrit dans backend/models/mms-lin-affine/adapter.lin.safetensors ;
 backend/app/services/speech.py l'utilise automatiquement s'il existe (OKAPI_ASR_LN_ADAPTER=off pour l'ignorer).
@@ -19,8 +20,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MMS = ROOT / "backend" / "models" / "mms-1b-all"
-OUT = ROOT / "backend" / "models" / "mms-lin-affine"
+# Variables d'environnement utiles ailleurs que sur le PC (Kaggle : tools/kaggle/okapi_train.py)
+MMS = Path(os.getenv("OKAPI_MMS_DIR") or ROOT / "backend" / "models" / "mms-1b-all")
+OUT = Path(os.getenv("OKAPI_ASR_OUT") or ROOT / "backend" / "models" / "mms-lin-affine")
 LRSC = ROOT / "dataset" / "sources" / "lrsc"
 TRAINING_FLAG = ROOT / "backend" / "models" / "entrainement-en-cours.json"
 SR = 16000
@@ -97,6 +99,21 @@ def evaluate(model, proc, data, device, limit=None, show=0):
     return we / max(wn, 1), ce / max(cn, 1)
 
 
+def augment(audio):
+    """Variante d'un clip : vitesse 0,9-1,1, volume, parfois un léger bruit (micros des utilisateurs)."""
+    import numpy as np
+    rng = np.random.default_rng()
+    factor = rng.choice([0.9, 1.0, 1.0, 1.1])
+    if factor != 1.0:   # rééchantillonner puis relire à 16 kHz = changer la vitesse
+        import torch, torchaudio
+        audio = torchaudio.functional.resample(torch.from_numpy(audio), SR, int(SR / factor)).numpy()
+    audio = audio * rng.uniform(0.5, 1.5)
+    if rng.random() < 0.5:
+        rms = float(np.sqrt(np.mean(audio ** 2)) or 1e-4)
+        audio = audio + rng.normal(0, rms / 10 ** (rng.uniform(15, 35) / 20), audio.shape).astype(np.float32)
+    return np.ascontiguousarray(audio, dtype=np.float32)
+
+
 def load_affine(model):
     from safetensors.torch import load_file
     state = load_file(str(OUT / "adapter.lin.safetensors"))
@@ -128,6 +145,9 @@ def cmd_train(args):
     try:
         device = "cuda"
         proc, model = load_model(device)
+        if args.init == "affine":   # repart de l'adaptateur déjà affiné au lieu de celui de Meta
+            load_affine(model)
+            log(f"départ : {OUT / 'adapter.lin.safetensors'}")
         vocab = set(proc.tokenizer.get_vocab())
         model.freeze_base_model()
         params = adapter_params(model)
@@ -160,7 +180,9 @@ def cmd_train(args):
             model.train()
             t0, run = time.time(), 0.0
             for i, r in enumerate(train):
-                x = proc(load_wav(r["audio"]), sampling_rate=SR, return_tensors="pt").input_values.to(device)
+                wav = load_wav(r["audio"])
+                x = proc(augment(wav) if args.augment else wav, sampling_rate=SR,
+                         return_tensors="pt").input_values.to(device)
                 labels = torch.tensor([proc.tokenizer(normalize(r["lingala"], vocab)).input_ids], device=device)
                 with torch.autocast("cuda", torch.float16):
                     loss = model(x.half(), labels=labels).loss / args.accum
@@ -242,6 +264,9 @@ def main():
     t.add_argument("--max-s", type=float, default=15.0)
     t.add_argument("--eval-every", type=int, default=100)
     t.add_argument("--val-limit", type=int, default=150)
+    t.add_argument("--init", choices=["origine", "affine"], default="origine",
+                   help="adaptateur de départ : celui de Meta, ou l'affiné déjà dans OUT")
+    t.add_argument("--augment", action="store_true", help="vitesse, volume et bruit variés à chaque passage")
     args = ap.parse_args()
     {"eval": cmd_eval, "eval-lua": cmd_eval_lua, "train": cmd_train}[args.cmd](args)
 
