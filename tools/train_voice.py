@@ -120,6 +120,89 @@ def clean_text(text: str) -> str | None:
     return t if t and letters <= CHARS else None
 
 
+_ALIGNER = None
+
+
+def split_long(wav_path: Path, text: str, max_s: float = 12.0, min_s: float = 1.0) -> list:
+    """Coupe un enregistrement trop long pour la carte (> 12 s) en morceaux d'au plus 12 s.
+
+    L'aligneur MMS (torchaudio MMS_FA, alphabet latin, toutes langues) place chaque mot dans le
+    temps ; on coupe entre deux mots, après une ponctuation ou une pause, au milieu du silence.
+    Renvoie [(début_s, fin_s, texte, score)] ; [] si aucun découpage propre n'est possible.
+    Le score (probabilité moyenne des lettres alignées) sert à écarter les alignements douteux."""
+    import torch
+    import torchaudio
+    from torchaudio.pipelines import MMS_FA
+    global _ALIGNER
+    if _ALIGNER is None:
+        dev = "cuda" if torch.cuda.is_available() and not training_active() else "cpu"
+        _ALIGNER = (MMS_FA.get_model(with_star=False).to(dev), MMS_FA.get_tokenizer(), MMS_FA.get_aligner(), dev)
+    model, tokenizer, aligner, dev = _ALIGNER
+    wav, sr = torchaudio.load(str(wav_path))
+    total = wav.shape[1] / sr
+    w16 = torchaudio.functional.resample(wav, sr, MMS_FA.sample_rate)
+    words = text.split()
+    keys = [re.sub(r"[^a-z']", "", w) for w in words]
+    idx = [i for i, k in enumerate(keys) if k]          # les mots sans lettre (« - ») suivent le précédent
+    with torch.inference_mode():
+        emission, _ = model(w16.to(dev))
+        spans = aligner(emission[0], tokenizer([keys[i] for i in idx]))
+    sec = w16.shape[1] / emission.shape[1] / MMS_FA.sample_rate
+    start = {i: s[0].start * sec for i, s in zip(idx, spans)}
+    end = {i: s[-1].end * sec for i, s in zip(idx, spans)}
+    score = float(sum(t.score * len(t) for s in spans for t in s) / max(1, sum(len(t) for s in spans for t in s)))
+    # coupures possibles : après un mot aligné suivi d'un autre mot aligné, si ponctuation ou pause
+    cuts = []
+    for a, b in zip(idx, idx[1:]):
+        gap = start[b] - end[a]
+        if re.search(r"[,.?!]$", words[b - 1]) or gap >= 0.25:
+            cuts.append(((end[a] + start[b]) / 2, b))
+    pieces, t0, w0 = [], 0.0, 0
+    while total - t0 > max_s:
+        ok = [c for c in cuts if min_s <= c[0] - t0 <= max_s and c[1] > w0]
+        if not ok:
+            return []
+        t, w = ok[-1]                                    # le morceau le plus long possible
+        pieces.append((t0, t, " ".join(words[w0:w])))
+        t0, w0 = t, w
+    if total - t0 < min_s:
+        return []
+    pieces.append((t0, total, " ".join(words[w0:])))
+    return [(a, b, re.sub(r"[ ,-]+$", "", txt), score) for a, b, txt in pieces]
+
+
+SPLIT_MAX_CER = 0.15   # un morceau coupé n'est gardé que si la reconnaissance y retrouve son texte
+
+
+def _split_and_keep(src: Path, uid: str, text: str, wavs: Path, speaker: str) -> list:
+    """Découpe src (split_long), écrit les morceaux <uid>_<k>.wav et ne garde que ceux que la
+    reconnaissance vocale comprend (preuve que la coupure tombe au bon endroit). Mémorisé dans
+    <uid>.split.json : une nouvelle préparation ne refait ni l'alignement ni l'écoute."""
+    import torchaudio
+    memo = wavs / f"{uid}.split.json"
+    if memo.exists():
+        return [tuple(x) for x in json.loads(memo.read_text(encoding="utf-8"))]
+    kept = []
+    pieces = split_long(src, text)
+    if pieces:
+        wav, sr = torchaudio.load(str(src))
+        for k, (t0, t1, ptext, _) in enumerate(pieces):
+            p = wavs / f"{uid}_{k}.wav"
+            torchaudio.save(str(p), wav[:, int(t0 * sr):int(t1 * sr)], sr, encoding="PCM_S", bits_per_sample=16)
+            try:
+                err = _cer(ptext, _asr(p.read_bytes(), lang_of(speaker)))
+            except Exception as e:      # reconnaissance indisponible : on ne garde rien sans preuve
+                print(f"  {p.name} : écoute impossible ({e})", flush=True)
+                err = 1.0
+            if err <= SPLIT_MAX_CER:
+                kept.append((p.stem, ptext, t1 - t0))
+            else:
+                p.unlink()
+    memo.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+    print(f"  {uid} : {len(pieces)} morceaux, {len(kept)} gardés", flush=True)
+    return kept
+
+
 def ffmpeg() -> str:
     try:
         import imageio_ffmpeg
@@ -164,7 +247,14 @@ def prepare_parquet(speaker: str, max_clips: int) -> None:
                                 "-ar", str(RATE), "-sample_fmt", "s16", str(dst)], input=audio, check=True)
             with wave.open(str(dst)) as w:
                 dur = w.getnframes() / w.getframerate()
-            if not 0.8 <= dur <= 12:      # trop court, ou trop long pour la carte de 4 Go
+            if dur > 12:                  # trop long pour la carte de 4 Go : coupé en morceaux
+                got = _split_and_keep(dst, uid, text, data / "wavs", speaker)
+                skipped += not got
+                for puid, ptext, pdur in got:
+                    seconds += pdur
+                    lines.append(f"{puid}|{ptext}|{ptext}")
+                continue
+            if dur < 0.8:
                 skipped += 1
                 continue
             seconds += dur
@@ -427,10 +517,14 @@ def _cer(ref: str, hyp: str) -> float:
     return d[-1] / len(ref)
 
 
-def check(speaker: str, how: str = "auto", pick: str = "latest", also: Optional[list] = None) -> None:
+def check(speaker: str, how: str = "auto", pick: str = "latest", also: Optional[list] = None,
+          wide: int = 0, noise: Optional[float] = None, noise_dp: Optional[float] = None) -> None:
     """Fait écouter chaque sauvegarde du dernier entraînement par la reconnaissance vocale et
     valide la plus récente (--pick best : la mieux comprise) qui se comprend bien
-    (approved_model.pth, servie par voice_server). --also : voix à noter pour comparer, sans les valider."""
+    (approved_model.pth, servie par voice_server). --also : voix à noter pour comparer, sans les valider :
+    une sauvegarde n'est alors validée que si elle fait mieux que chacune d'elles.
+    --wide N : N phrases du corpus au lieu des 6 phrases fixes (bien plus fiable pour choisir) ;
+    --noise / --noise-dp : les réglages du site (voice_server) pour juger la voix telle qu'on l'entend."""
     import io
     import wave
     import numpy as np
@@ -438,12 +532,20 @@ def check(speaker: str, how: str = "auto", pick: str = "latest", also: Optional[
     from TTS.utils.synthesizer import Synthesizer
     run = latest_run(speaker)
     cands = sorted(run.glob("checkpoint_*.pth"), key=lambda p: int(p.stem.split("_")[1]))
+    sentences = SENTENCES[lang_of(speaker)] + CHECK_EXTRA[lang_of(speaker)]
+    if wide:
+        sentences = wide_sentences(speaker, wide)
     scores = {}
     for ck in [Path(a) for a in also or []] + cands:
         synth = Synthesizer(tts_checkpoint=str(ck), tts_config_path=str(run / "config.json"),
                             use_cuda=torch.cuda.is_available())
+        m = synth.tts_model
+        if noise is not None:
+            m.inference_noise_scale = noise
+        if noise_dp is not None:
+            m.inference_noise_scale_dp = noise_dp
         errs = []
-        for s in SENTENCES[lang_of(speaker)] + CHECK_EXTRA[lang_of(speaker)]:
+        for s in sentences:
             torch.manual_seed(0)
             wav = np.asarray(synth.tts(s), dtype=np.float32)
             buf = io.BytesIO()
@@ -454,13 +556,14 @@ def check(speaker: str, how: str = "auto", pick: str = "latest", also: Optional[
                 w.writeframes((np.clip(wav, -1, 1) * 32767).astype("<i2").tobytes())
             errs.append(_cer(s, _asr(buf.getvalue(), lang_of(speaker), how)))
         scores[ck.name] = sum(errs) / len(errs)
-        print(f"{ck.name:22} lettres mal comprises : {scores[ck.name]:.0%}", flush=True)
+        print(f"{ck.name:22} lettres mal comprises : {scores[ck.name]:.1%}", flush=True)
         del synth
         torch.cuda.empty_cache()
     (run / "check.json").write_text(json.dumps(scores, indent=1), encoding="utf-8")
-    ok = [c for c in cands if scores[c.name] <= MAX_CER]
+    bar = min([MAX_CER] + [scores[Path(a).name] - 1e-9 for a in also or []])
+    ok = [c for c in cands if scores[c.name] <= bar]
     if not ok:
-        print(f"Aucune sauvegarde sous {MAX_CER:.0%} : la voix d'origine reste utilisée.")
+        print(f"Aucune sauvegarde sous {bar:.1%} : la voix actuelle reste utilisée.")
         return
     # la plus entraînée parmi celles qui se comprennent (la plus proche du locuteur), ou la mieux comprise
     best = min(ok, key=lambda c: scores[c.name]) if pick == "best" else ok[-1]
@@ -468,6 +571,21 @@ def check(speaker: str, how: str = "auto", pick: str = "latest", also: Optional[
     torch.save({"model": state["model"], "config": state.get("config"), "step": state.get("step")},
                run / "approved_model.pth")
     print(f"Validée : {best.name} ({scores[best.name]:.0%}) -> {run / 'approved_model.pth'}")
+
+
+def wide_sentences(speaker: str, n: int) -> list:
+    """n phrases variées (25 à 110 lettres), toujours les mêmes : tshiluba = corpus de phrases écrites,
+    lingala = phrases du test LRSC."""
+    import random
+    if lang_of(speaker) == "lua":
+        src = ROOT / "dataset" / "sources" / "tshiluba" / "phrases.jsonl"
+        rows = [json.loads(l)["text"] for l in src.read_text(encoding="utf-8").splitlines() if l.strip()]
+    else:
+        rows = [json.loads(l)["lingala"] for l in (LRSC / "metadata.jsonl").read_text(encoding="utf-8").splitlines()
+                if l.strip() and json.loads(l).get("split") == "test"]
+    random.seed(7)
+    pool = [clean_text(t) for t in random.sample(rows, min(len(rows), 10 * n))]
+    return [t for t in pool if t and 25 <= len(t) <= 110][:n]
 
 
 def _with_gpu(speaker: str, run) -> None:
@@ -484,6 +602,8 @@ if __name__ == "__main__":
     ap.add_argument("--resume", action="store_true", help="repartir du meilleur modèle du dernier entraînement")
     ap.add_argument("--lr", type=float, default=5e-5, help="taux d'apprentissage (plus bas pour une reprise)")
     ap.add_argument("--no-freeze", action="store_true", help="entraîner aussi le lecteur de texte (lingala : déconseillé)")
+    ap.add_argument("--freeze", action="store_true",
+                    help="garder le lecteur de texte figé (défaut en lingala ; en tshiluba, garde l'articulation)")
     ap.add_argument("--max-clips", type=int, default=100000, help="prepare : nombre maximum de phrases")
     ap.add_argument("--fp16", action="store_true", help="calcul rapide en demi-précision")
     ap.add_argument("--from", dest="start_from", help="train : repartir de cette sauvegarde (.pth)")
@@ -493,11 +613,14 @@ if __name__ == "__main__":
                     help="check : reconnaissance du site (backend lancé) ou chargée localement")
     ap.add_argument("--pick", choices=["latest", "best"], default="latest",
                     help="check : valider la plus entraînée sous le seuil, ou la mieux comprise")
-    ap.add_argument("--also", nargs="*", help="check : autres voix (.pth) à noter pour comparer")
+    ap.add_argument("--also", nargs="*", help="check : voix actuelles (.pth) à battre pour être validée")
+    ap.add_argument("--wide", type=int, default=0, help="check : nombre de phrases du corpus à faire écouter")
+    ap.add_argument("--noise", type=float, help="check : hasard du timbre, comme voice_server")
+    ap.add_argument("--noise-dp", type=float, help="check : hasard du rythme, comme voice_server")
     a = ap.parse_args()
     {"prepare": lambda: prepare(a.speaker, a.max_clips),
      "train": lambda: _with_gpu(a.speaker, lambda: train(a.speaker, a.epochs, a.batch, a.resume, a.lr,
-                                                             False if a.no_freeze else None, a.fp16,
+                                                             False if a.no_freeze else (True if a.freeze else None), a.fp16,
                                                              a.start_from, a.save_step, a.keep)),
-     "check": lambda: check(a.speaker, a.asr, a.pick, a.also),
+     "check": lambda: check(a.speaker, a.asr, a.pick, a.also, a.wide, a.noise, a.noise_dp),
      "sample": lambda: sample(a.speaker)}[a.step]()
