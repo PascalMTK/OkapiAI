@@ -259,7 +259,7 @@ _SAY = {
            "inconnu": "Bado sijui neno « {t} ». Ukijua maana yake, nifundishe !", "ou": " au "},
 }
 _SAY_FR = {"sens": "« {w} »{p} signifie : {s}.", "traduire": "En {lang}, « {t} » se dit « {w} ».",
-           "inconnu": "Je ne connais pas encore le mot « {t} ». Si tu connais son sens, apprends-le-moi !"}
+           "inconnu": "Je ne connais pas encore le mot « {t} ». Si vous connaissez son sens, vous pouvez me l'indiquer."}
 
 
 def _say(lang: str, kind: str, **kw) -> tuple[str, str]:
