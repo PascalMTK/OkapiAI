@@ -6,6 +6,7 @@ Usage (avec un Python où `coqui-tts` est installé, voir le README) :
   python tools/train_voice.py check   --speaker florent     # valide la voix (backend lancé)
   python tools/train_voice.py sample  --speaker florent     # génère des phrases de test
   python tools/train_voice.py train   --speaker florent --fp16 --epochs 30   # rapide (carte 4 Go)
+  python tools/train_voice.py prepare --speaker lingala-tous   # tous les locuteurs LRSC (sans le test)
 
 Données  : dataset/sources/lrsc/  (CC BY 4.0) -> backend/models/voix-<speaker>/data/
            wavs/<id>.wav (22 050 Hz mono, silences coupés) + metadata.csv (format LJSpeech)
@@ -38,6 +39,9 @@ TEST_SENTENCES = [
 ]
 # Voix entraînables : locuteur -> langue. « tshiluba » = voix tshiluba (corpus abdouaziz/tshiluba)
 LANG_OF = {"tshiluba": "lua"}
+# « lingala-tous » = les 31 locuteurs LRSC ensemble : apprend le lingala parlé avant d'affiner un locuteur
+#   prepare --speaker lingala-tous ; train --speaker lingala-tous ; puis train --speaker florent --from <ckpt>
+ALL_LN = "lingala-tous"
 SENTENCES = {
     "ln": TEST_SENTENCES,
     "lua": ["moyo webe udi muimpe ndi muimpe tuasakidila bikole",
@@ -267,7 +271,10 @@ def prepare(speaker: str, max_clips: int = 100000) -> None:
     if lang_of(speaker) == "lua":
         return prepare_parquet(speaker, max_clips)
     rows = [json.loads(l) for l in (LRSC / "metadata.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    rows = [r for r in rows if r["speaker_id"] == speaker]
+    if speaker == ALL_LN:   # toutes les voix LRSC, sans le test (gardé pour juger les voix : check --wide)
+        rows = [r for r in rows if r.get("split") != "test"]
+    else:
+        rows = [r for r in rows if r["speaker_id"] == speaker]
     data = out_dir(speaker) / "data"
     (data / "wavs").mkdir(parents=True, exist_ok=True)
     trim = ("silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,"

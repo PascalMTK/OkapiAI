@@ -34,6 +34,7 @@ def device() -> str:
 
 MAX_CHARS = 600
 NOISE, NOISE_DP = 0.4, 0.3   # modifiables : --noise / --noise-dp
+LENGTH = 1.0                 # --length : > 1 = diction plus lente (Florent 1,1 : 9,7 % -> 9,0 % de lettres mal lues)
 LEAD_S, TAIL_S = 0.15, 0.08  # silence ajouté avant / après chaque son
 CACHE_MAX = 400              # phrases gardées en mémoire
 FR_VOICE = "facebook/mms-tts-fra"                                       # prononce le français
@@ -126,6 +127,7 @@ class Voice:
             # Florent 12 % -> 5,7 % de lettres mal lues avec 0,4 / 0,3.
             m = self.synth.tts_model
             m.inference_noise_scale, m.inference_noise_scale_dp = NOISE, NOISE_DP
+            m.length_scale = LENGTH
             self.model_path, self.mtime = best, mtime
             print(f"Voix {self.speaker} chargée : {best}", flush=True)
 
@@ -252,7 +254,7 @@ def make_handler(voice: Voice):
                 # d'attendre ~20 s le premier son
                 best, _ = voice._best()
                 ok = best is not None and voice.ready
-                version = f"{best}:{best.stat().st_mtime:.0f}" if best else None
+                version = f"{best}:{best.stat().st_mtime:.0f}:{LENGTH}" if best else None
                 return self._send(200 if ok else 503, json.dumps(
                     {"ok": ok, "ready": voice.ready, "speaker": voice.speaker,
                      "model": str(best) if best else None, "version": version}).encode(), "application/json")
@@ -274,9 +276,10 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8100)
     ap.add_argument("--noise", type=float, default=NOISE, help="hasard du timbre (défaut du modèle : 0.667)")
     ap.add_argument("--noise-dp", type=float, default=NOISE_DP, help="hasard du rythme (défaut du modèle : 1.0)")
+    ap.add_argument("--length", type=float, default=LENGTH, help="vitesse de diction (> 1 = plus lente)")
     ap.add_argument("--vc", action="store_true", help="mots français avec le timbre de cette voix (conversion)")
     a = ap.parse_args()
-    NOISE, NOISE_DP, USE_VC = a.noise, a.noise_dp, a.vc
+    NOISE, NOISE_DP, USE_VC, LENGTH = a.noise, a.noise_dp, a.vc, a.length
     voice = Voice(a.speaker)
     server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(voice))
     print(f"Serveur de voix ({a.speaker}) sur http://127.0.0.1:{a.port}", flush=True)
