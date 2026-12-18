@@ -8,7 +8,7 @@ correction, relancer cet outil. Il écrit :
   dataset/sources/tshiluba/cours_lua.jsonl       tshiluba, lu par backend/app/services/vocab_lua.py
   dataset/knowledge/tetela_cours.jsonl           tetela : gardé pour plus tard, pas une langue du site
 et remplit les textes des clips concernés. Les clips gardent « needs_review » : ces textes viennent d'une
-reconnaissance automatique corrigée à la main sans locuteur natif, ils ne servent pas à entraîner les voix.
+reconnaissance automatique corrigée par une IA, sans locuteur natif : ils ne servent pas à entraîner les voix.
 """
 import json
 import sys
