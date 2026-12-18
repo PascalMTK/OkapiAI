@@ -106,8 +106,8 @@ class VocabLua:
                         pairs.append({"fr": french[0], "nat": lua[0], "label": label})
                         continue
                     for f in french:
-                        for w in lua:
-                            self._add(f, w, label)
+                        for w in lua:                  # « bienvenue (à une personne) » répond à « bienvenue »
+                            self._add(re.sub(r"\s*\([^)]*\)", "", f) if label.startswith("cours") else f, w, label)
                     if label.startswith("cours") and len(lua[0].split()) >= 2:
                         pairs.append({"fr": french[0], "nat": lua[0], "label": label})
             pairs += [{"fr": r["fr"], "nat": r["lua"], "label": "lexique tshiluba"} for r in read_jsonl(SOURCES / "paralleles.jsonl")]
