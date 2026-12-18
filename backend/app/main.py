@@ -83,7 +83,9 @@ def _warm_language_data() -> None:
         from .services.corpus import corpus, corpus_lua
         from .services.hearing import for_lang
         from .services.lexicon import lexicon
-        lexicon.size(), corpus.size(), corpus_lua.size()
+        from .services.parallels import lessons_ln
+        from .services.vocab_lua import vocab_lua
+        lexicon.size(), corpus.size(), corpus_lua.size(), vocab_lua.size(), lessons_ln.get()
         for lang in ("ln", "lua"):
             h = for_lang(lang)
             if h is not None:

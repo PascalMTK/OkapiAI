@@ -26,8 +26,10 @@ from . import translator
 from .basics import basic_reply
 from .corpus import corpus, corpus_lua
 from .vocab_lua import vocab_lua
+from .frenchforms import candidates
 from .lexicon import COMMON_FR, key, lexicon
 from .llm import claude_chat
+from .parallels import lessons_ln
 
 MAX_EXAMPLES = 25
 
@@ -111,9 +113,11 @@ def answer_phrase(db: Session, lang: str, phrase: str) -> dict:
         for w in dict.fromkeys(re.findall(r"[\wàâçéèêëîïôûùüœ'-]+", phrase.lower())):
             w = re.sub(r"^(?:l|d|j|m|t|s|n|qu)'", "", w)
             if len(w) > 2:
-                tr = lexicon.reverse(w)
+                # « mangeons », « belles » : la forme du dictionnaire (manger, beau)
+                tr = next((t for t in map(lexicon.reverse, candidates(w)) if t), [])
                 if tr:
                     hints.append({"texte": " / ".join(tr[:3]), "sens": w})
+        hints += lessons_ln.get().examples_for_ai(phrase, limit=6)
     ai = claude_chat.translate(lang, phrase, hints)
     if ai:
         reply = ai["reply"].strip()
@@ -205,6 +209,11 @@ def translate_french(db: Session, lang: str, text: str) -> dict:
     t = translator.translate(db, source, "fr", lang)
     if t["method"] == "dataset":
         out.update(reply=_cap(t["translation"]), method="dataset", audio_url=t.get("audio_url"))
+        return out
+    # phrase enseignée telle quelle dans un cours : « je ne sais pas » -> nayebi te
+    lesson = lessons_ln.get().exact(source) if lang == "ln" else None
+    if lesson and len(_tokens(source)) >= 2:
+        out.update(reply=_cap(lesson["nat"]), method="lexique")
         return out
     # mot ou courte expression : le dictionnaire (« argent » -> mbongo, « la rivière » -> ebale)
     toks = _tokens(source)
@@ -300,6 +309,13 @@ def answer_word_question(db: Session, lang: str, kind: str, term: str, history: 
                 out.update(reply=reply, reply_fr=fr, method="lexique",
                            word={"term": term, "meanings": meanings},
                            example=corpus.example_with(term) or corpus.example_with(main["word"]))
+                return out
+        if lang == "lua":
+            m = vocab_lua.describe(term)
+            if m:
+                reply, fr = _say(lang, "sens", w=term, s=m["sens"], p=f" ({m['note']})" if m["note"] else "")
+                out.update(reply=reply, reply_fr=fr, method="lexique", word={"term": term, "meanings": [m]},
+                           example=corpus_lua.example_with(term))
                 return out
     else:
         # « comment dit-on X ? » : traduction validée, puis dictionnaire inversé
@@ -410,7 +426,8 @@ def converse(db: Session, lang: str, message: str, history: list[dict], voice: b
     # 3. IA ancrée sur le dataset validé et le dictionnaire
     examples = grounding_examples(db, lang, query)
     if lang == "ln":
-        examples += lexicon.examples_for(message) + corpus.examples_for_ai(message)
+        examples += (lexicon.examples_for(message) + lessons_ln.get().examples_for_ai(message, limit=5)
+                     + corpus.examples_for_ai(message))
     elif lang == "lua":
         examples += vocab_lua.examples_for(message) + corpus_lua.examples_for_ai(message, k=4)
     ai = claude_chat.reply(lang, message, history, examples, voice=voice)
