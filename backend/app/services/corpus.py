@@ -8,7 +8,8 @@ Elles servent :
 Le corpus n'a pas de traduction française.
 
 Tshiluba : même principe avec dataset/sources/tshiluba/phrases.jsonl (tools/import_tshiluba.py,
-27 000 phrases surtout bibliques, CC BY 4.0), sans enregistrements.
+27 000 phrases surtout bibliques, CC BY 4.0), sans enregistrements, précédées des phrases courantes
+des manuels scolaires (phrases_ecole.jsonl, tools/import_manuels_lua.py).
 """
 import json
 import logging
@@ -31,7 +32,10 @@ _AUDIO = re.compile(r"^(train|validation|test)/[A-Za-z0-9_.-]+\.wav$")
 class Corpus:
     def __init__(self, meta=LRSC_DIR / "metadata.jsonl", field: str = "lingala", source: str = SOURCE,
                  language: str = "lingala", audio_dir=LRSC_DIR, audio_re=_AUDIO,
-                 audio_prefix: str = "sources/lrsc/", url: str = "/api/corpus/audio/"):
+                 audio_prefix: str = "sources/lrsc/", url: str = "/api/corpus/audio/",
+                 first: tuple = (), bonus: float = 1.6):
+        # `first` : (fichier, nom de la source) dont les phrases passent devant (score x `bonus`)
+        self.first, self.bonus = first, bonus
         self.meta, self.field, self.source, self.language = meta, field, source, language
         self.audio_dir, self.audio_re, self.audio_prefix, self.url = audio_dir, audio_re, audio_prefix, url
         self._lock = threading.Lock()
@@ -44,8 +48,9 @@ class Corpus:
             if self._rows is not None:
                 return
             rows: list[dict] = []
-            meta = self.meta
-            if meta.exists():
+            for meta, source in (*self.first, (self.meta, self.source)):
+                if not meta.exists():
+                    continue
                 for line in meta.read_text(encoding="utf-8").splitlines():
                     if not line.strip():
                         continue
@@ -54,7 +59,7 @@ class Corpus:
                     if len(text.split()) < 3:  # trop court pour servir d'exemple
                         continue
                     audio = (r.get("audio") or "").removeprefix(self.audio_prefix)
-                    rows.append({"text": text, "tokens": set(key(text).split()),
+                    rows.append({"text": text, "source": source, "tokens": set(key(text).split()),
                                  "audio": audio if self.audio_re.match(audio) else None,
                                  "speaker": r.get("speaker_id")})
             index: dict[str, list[int]] = defaultdict(list)
@@ -84,6 +89,9 @@ class Corpus:
                 continue
             for i in ids:
                 scores[i] += self._idf[t]
+        for i in scores:
+            if self._rows[i]["source"] != self.source:
+                scores[i] *= self.bonus
         ranked = sorted(scores.items(), key=lambda x: (-x[1] / (1 + 0.04 * len(self._rows[x[0]]["tokens"])), x[0]))
         return [self._public(self._rows[i]) for i, _ in ranked[:k]]
 
@@ -99,7 +107,7 @@ class Corpus:
         return self._public(self._rows[best])
 
     def examples_for_ai(self, text: str, k: int = 6) -> list[dict]:
-        return [{"texte": r["text"], "sens": f"(phrase en {self.language} correct, {self.source})"}
+        return [{"texte": r["text"], "sens": f"(phrase en {self.language} correct, {r['source']})"}
                 for r in self.search(text, k)]
 
     def audio_path(self, rel: str):
@@ -112,7 +120,7 @@ class Corpus:
     def _public(self, r: dict) -> dict:
         # l'audio n'est pas versionné (git) : on ne propose l'écoute que si le fichier est là
         has_audio = bool(r["audio"]) and (self.audio_dir / r["audio"]).is_file()
-        return {"text": r["text"], "source": self.source,
+        return {"text": r["text"], "source": r["source"],
                 "audio_url": f"{self.url}{r['audio']}" if has_audio else None}
 
 
@@ -123,4 +131,6 @@ corpus_lua_voice = Corpus(_TSH / "audio.jsonl", "text", "Common Voice, CC0", "ts
                           audio_re=re.compile(r"^audio/common_voice_lua_[0-9]+\.mp3$"), audio_prefix="",
                           url="/api/corpus/lua/")
 corpus_lua = Corpus(DATASET_DIR / "sources" / "tshiluba" / "phrases.jsonl", "text",
-                    "corpus DanMM96, CC BY 4.0, surtout biblique", "tshiluba")
+                    "corpus DanMM96, CC BY 4.0, surtout biblique", "tshiluba",
+                    # phrases de tous les jours (tools/import_manuels_lua.py), absentes si non importées
+                    first=((_TSH / "phrases_ecole.jsonl", "manuel scolaire tshiluba, langue courante"),))
