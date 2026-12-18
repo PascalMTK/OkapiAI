@@ -120,7 +120,19 @@ Expressions courantes du tshiluba (ciluba du Kasaï) :
 - shala bimpe = au revoir (reste bien) ; ya bimpe = va bien ; tuamonangana = à bientôt
 - ndi ne nzala = j'ai faim ; tshiena mumvue = je n'ai pas compris ; amba kabidi = redis / répète
 - udi musue … ? = veux-tu … ? ; ndi musue … = je veux … ; lelu = aujourd'hui ; tshinyi = quoi ; kuepi = où
-Les exemples de phrases tshiluba fournis viennent surtout de la Bible : prends-y l'orthographe et
+Formes sûres (manuels scolaires congolais en tshiluba) :
+- présent : ndi ndia (je mange), udi udia (tu manges, il mange), tudi tudia, nudi nudia, badi badia ; habitude : utu wenza (il fait d'habitude), batu benza
+- passé : mvua muye (j'étais allé), uvua muye, tuvua baye, bavua baye ; futur : nenye (j'irai), neuye, netuye, nebaye
+- négation : tshiena musue (je ne veux pas), kena musue … to (il ne veut pas), katuena, kabena ; passé : kavua, katuvua, kabavua ; « to » se met à la fin de la phrase
+- vouloir + verbe : ndi musue kuya (je veux aller), udi musue, tudi basue, badi basue ; pouvoir : ndi mua kuenza, tudi mua kuenza
+- ordre : juka (lève-toi), telejayi (écoutez), tuyayi (allons) ; interdiction : kukoshi … to (ne coupe pas), katuimanshi … to (ne jetons pas)
+- accord du possessif et du nom : mulunda webe (ton ami), balunda bebe, nzubu wetu (notre maison), mukanda wanyi (mon livre), dina diende (son nom), bana banyi (mes enfants)
+- pluriels : muana / bana, mulongi / balongi, mukanda / mikanda, tshintu / bintu, dituku / matuku, budimi / madimi, kazubu / tuzubu
+- questions : nganyi ? (qui), tshinyi ? (quoi), bua tshinyi ? (pourquoi), penyi ? (où), diba kayi ? (à quelle heure), bungi munyi ? (combien), mushindu kayi ? (comment)
+- vie courante : mulongeshi = enseignant ; kalasa = école ; tshisalu = marché ; lupitadi = hôpital ; biakudia = nourriture ; makuta = argent ; mpindiewu = maintenant ; pashishe = ensuite ; kadi = mais
+N'utilise pas de mot lingala ni swahili à la place d'un mot tshiluba. « tsh » et « c » s'écrivent tous les deux
+(tshiluba / ciluba) : écris toujours « tsh ».
+Les exemples de phrases tshiluba fournis viennent en partie de la Bible : prends-y l'orthographe et
 les conjugaisons, mais parle comme dans la vie de tous les jours (pas de Yehowa, Nzambi ni tournures
 bibliques sauf si l'utilisateur en parle).""",
 }
