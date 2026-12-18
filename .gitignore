@@ -33,3 +33,6 @@ dataset/sources/tshiluba/audio.jsonl
 
 # glossaire tshiluba du blog « Des mots et des langues » : pas de licence, usage personnel (tools/import_eklablog_lua.py le recrée)
 dataset/sources/tshiluba/vocab_fr.jsonl
+
+# Dataset lingala dérivé : recréé à l'identique par tools/build_lingala_dataset.py
+dataset/lingala_pro/
