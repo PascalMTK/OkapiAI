@@ -854,6 +854,8 @@ function liveCloseMic() {
 async function liveBegin() {
   stopSpeaking();
   live.lang = $("#live-lang").value;
+  // Aucune langue reconnue par le serveur : le menu est vide, l'envoi échouerait (422)
+  if (!live.lang) return showToast("La reconnaissance vocale n'est pas disponible sur ce serveur : utilisez le chat écrit.", "error");
   live.history = []; live.carry = null; live.request = null;
   $("#live-history").innerHTML = "";
   try { await liveOpenMic(); }

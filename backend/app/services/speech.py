@@ -13,6 +13,9 @@ Repli : faster-whisper (OKAPI_ASR=whisper), qui ne couvre que fr / sw / ln.
 Le modèle n'est utilisé que s'il est déjà téléchargé (sinon la 1re requête bloquerait
 le temps de télécharger ~4 Go). Pour le télécharger : voir le README, ou
 OKAPI_ASR_AUTO_DOWNLOAD=1.
+
+En ligne : avec OKAPI_ASR_URL (serveur tools/asr_space, par ex. un Space Hugging Face),
+la reconnaissance se fait à distance et PyTorch n'a pas besoin d'être installé ici.
 """
 import logging
 import os
@@ -217,6 +220,64 @@ class WhisperRecognizer:
             return " ".join(s.text.strip() for s in segments).strip() or None
 
 
+ASR_URL = os.getenv("OKAPI_ASR_URL", "").rstrip("/")
+ASR_TOKEN = os.getenv("OKAPI_ASR_TOKEN", "")
+ASR_REMOTE_LANGS = [l.strip() for l in os.getenv("OKAPI_ASR_REMOTE_LANGS", "ln,sw,fr,lua").split(",") if l.strip()]
+# Un Space gratuit qui se réveille charge ses modèles avant de répondre : on lui laisse le temps
+ASR_REMOTE_TIMEOUT = float(os.getenv("OKAPI_ASR_REMOTE_TIMEOUT", "150"))
+
+
+class RemoteRecognizer:
+    """Reconnaissance déléguée au serveur tools/asr_space (PCM int16 16 kHz -> texte + confiance)."""
+
+    def available(self, lang: str) -> bool:
+        return bool(ASR_URL) and lang in ASR_REMOTE_LANGS
+
+    def _run(self, audio, lang: str) -> tuple[str, float]:
+        import json
+        import urllib.request
+
+        import numpy as np
+        pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+        req = urllib.request.Request(f"{ASR_URL}/transcribe?lang={lang}", data=pcm, method="POST",
+                                     headers={"Content-Type": "application/octet-stream",
+                                              **({"X-Okapi-Token": ASR_TOKEN} if ASR_TOKEN else {})})
+        with urllib.request.urlopen(req, timeout=ASR_REMOTE_TIMEOUT) as res:
+            out = json.loads(res.read().decode("utf-8"))
+        return (out.get("text") or "").strip(), float(out.get("conf") or 0.0)
+
+    def transcribe(self, audio, lang: str) -> Optional[str]:
+        return self._run(audio, lang)[0] or None
+
+    def detect(self, audio, langs: list[str]) -> tuple[Optional[str], Optional[str]]:
+        """Même règle que MMSRecognizer.detect : la langue la plus sûre, le lingala à égalité."""
+        results = []
+        for lang in langs:
+            text, conf = self._run(audio, lang)
+            known = _known_lingala(lang, text)
+            score = conf + (PREFER if lang == langs[0] else 0.0) + (LEXICON_BONUS if known else 0.0)
+            log.info("Détection (distante) : %s -> %.3f (score %.3f) « %s »", lang, conf, score, text[:60])
+            if text:
+                results.append((score, lang, text))
+            if conf >= SURE or (known and conf >= 0.6):
+                break
+        if not results:
+            return None, None
+        _, lang, text = max(results)
+        return lang, text
+
+    def warmup(self) -> None:
+        """Réveille le Space dès le démarrage d'OkapiAI (il charge ses modèles en arrière-plan)."""
+        import urllib.request
+        try:
+            req = urllib.request.Request(f"{ASR_URL}/health",
+                                         headers={"X-Okapi-Token": ASR_TOKEN} if ASR_TOKEN else {})
+            with urllib.request.urlopen(req, timeout=ASR_REMOTE_TIMEOUT) as res:
+                log.info("Reconnaissance distante prête : %s", res.read().decode("utf-8")[:200])
+        except Exception as exc:
+            log.warning("Reconnaissance distante injoignable (%s) : %s", ASR_URL, exc)
+
+
 _LUA_MODEL = Path(os.getenv("OKAPI_ASR_LUA_MODEL") or Path(__file__).resolve().parents[2] / "models" / "whisper-tshiluba")
 
 
@@ -284,8 +345,11 @@ class SpeechRecognizer:
         self.mms = MMSRecognizer()
         self.whisper = WhisperRecognizer()
         self.lua = TshilubaRecognizer()
+        self.remote = RemoteRecognizer()
 
     def _engine(self, lang: str):
+        if self.remote.available(lang):
+            return self.remote
         if lang == "lua":
             return self.lua if self.lua.available() else None
         if ASR_ENGINE in ("mms", "auto") and lang in MMS_LANGS and self.mms.available():
@@ -302,8 +366,8 @@ class SpeechRecognizer:
         if engine is None:
             return None
         try:
-            if engine is self.mms:
-                return self.mms.transcribe(load_audio(path), lang)
+            if engine is self.mms or engine is self.remote:
+                return engine.transcribe(load_audio(path), lang)
             return engine.transcribe(path, lang)
         except Exception as exc:  # fichier illisible, ffmpeg absent…
             log.warning("Transcription impossible (%s) : %s", lang, exc)
@@ -311,6 +375,9 @@ class SpeechRecognizer:
 
     def warmup(self) -> None:
         """Charge les modèles à l'avance (appelé au démarrage, en arrière-plan)."""
+        if ASR_ENGINE != "off" and ASR_URL:
+            self.remote.warmup()
+            return
         if ASR_ENGINE != "off" and self.lua.available():
             with self.lua._lock:
                 self.lua._load()
@@ -334,8 +401,9 @@ class SpeechRecognizer:
         if not langs:
             return None, None
         try:
-            if all(self._engine(l) is self.mms for l in langs):
-                return self.mms.detect(load_audio(path), langs)
+            engines = {self._engine(l) for l in langs}
+            if engines in ({self.mms}, {self.remote}):
+                return engines.pop().detect(load_audio(path), langs)
             text = self.transcribe(path, langs[0])
             return (langs[0], text) if text else (None, None)
         except Exception as exc:
