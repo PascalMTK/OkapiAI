@@ -33,3 +33,10 @@ dataset/sources/tshiluba/audio.jsonl
 
 # glossaire tshiluba du blog « Des mots et des langues » : pas de licence, usage personnel (tools/import_eklablog_lua.py le recrée)
 dataset/sources/tshiluba/vocab_fr.jsonl
+
+# lexique du Nouveau Testament (livre sous ©) et manuels scolaires : usage personnel, recréés par
+# tools/import_lexique_nt.py et tools/import_manuels_lua.py
+dataset/sources/tshiluba/lexique_nt.jsonl
+dataset/sources/tshiluba/paralleles.jsonl
+dataset/sources/tshiluba/phrases_ecole.jsonl
+dataset/sources/tshiluba/pluriels.jsonl
