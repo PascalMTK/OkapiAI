@@ -24,6 +24,7 @@ log = logging.getLogger("okapiai.hearing")
 LRSC = DATASET_DIR / "sources" / "lrsc" / "metadata.jsonl"
 # Phrases tshiluba (textes publics + transcriptions d'enregistrements), voir tools/import_tshiluba.py
 TSHILUBA = DATASET_DIR / "sources" / "tshiluba" / "phrases.jsonl"
+TSHILUBA_ECOLE = DATASET_DIR / "sources" / "tshiluba" / "phrases_ecole.jsonl"   # tools/import_manuels_lua.py
 PHRASE_CUTOFF = 0.82   # ressemblance minimale pour reconnaître une phrase courante entière
 
 
@@ -67,11 +68,15 @@ class Hearing:
                 return
             from .basics import BASICS
             freq: Counter = Counter()
-            corpus, field = (LRSC, "lingala") if self.lang == "ln" else (TSHILUBA, "text")
-            if corpus.exists():
+            corpora = [(LRSC, "lingala", 1)] if self.lang == "ln" else \
+                [(TSHILUBA, "text", 1), (TSHILUBA_ECOLE, "text", 3)]    # langue courante : compte plus que la Bible
+            for corpus, field, weight in corpora:
+                if not corpus.exists():
+                    continue
                 for line in corpus.read_text(encoding="utf-8").splitlines():
                     if line.strip():
-                        freq.update(key(json.loads(line).get(field, "")).split())
+                        freq.update({w: weight * n for w, n in
+                                     Counter(key(json.loads(line).get(field, "")).split()).items()})
             freq["okapiai"] += 100   # le nom du bot, dans toutes les langues
             phrases = []
             for triggers, reply, _ in BASICS.get(self.lang, []):
