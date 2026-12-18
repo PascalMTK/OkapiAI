@@ -483,6 +483,23 @@ def test_gpu_released_during_training():
         flag.unlink()
 
 
+def test_course_lessons():
+    """Phrases des cours audio : réponse directe, formes françaises, mots tshiluba conjugués."""
+    from app.services.basics import basic_reply
+    from app.services.frenchforms import candidates
+    from app.services.parallels import Parallels, lessons_ln
+    from app.services.vocab_lua import vocab_lua
+    assert "manger" in candidates("mangeons")
+    assert lessons_ln.get().exact("Je ne sais pas !")["nat"] == "Nayebi te"
+    assert lessons_ln.get().exact("phrase jamais enseignée") is None
+    near = lessons_ln.get().search("je veux te voir demain")
+    assert any("komona yo" in p["nat"] for p in near), near
+    assert Parallels([]).search("bonjour") == [] and Parallels([]).exact("bonjour") is None
+    assert vocab_lua.reverse("bienvenue")[:2] == ["wafiki", "nuafiki"]
+    assert "manger" in vocab_lua.describe("badia")["sens"]
+    assert basic_reply("lua", "Malu kayi ?")
+
+
 def test_learning_games():
     """Quiz rapide et jeu de mémoire : toutes les langues, même sans phrase validée."""
     with TestClient(app) as c:
@@ -505,6 +522,7 @@ def test_learning_games():
 
 
 if __name__ == "__main__":
+    test_course_lessons()
     test_learning_games()
     test_gpu_released_during_training()
     test_phrase_translation_and_voices()
