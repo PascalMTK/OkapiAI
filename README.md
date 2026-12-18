@@ -327,6 +327,10 @@ OkapiAI/
 | `python tools/import_lrsc.py` | Importe le Lingala Read Speech Corpus (CC BY 4.0) |
 | `python tools/import_tshiluba.py` | Importe les phrases tshiluba ([DanMM96/Tshiluba-dataset](https://huggingface.co/datasets/DanMM96/Tshiluba-dataset), CC BY 4.0) |
 | `python tools/import_peace_corps.py` · `import_wikipedia.py` · `import_maloba.py` | Importent les sources texte |
+| `python tools/import_lexique_nt.py` · `import_manuels_lua.py` | Importent le lexique français/tshiluba et les phrases des manuels scolaires (usage personnel, non versionnés) |
+| `python tools/import_audio_local.py <dossier>` | Découpe et pré-transcrit des cours audio locaux (MP3) |
+| `python tools/extraire_cours.py` | Produit les phrases traduites des cours depuis `dataset/knowledge/cours_corriges.tsv` |
+| `python tools/eval_traduction.py` | Mesure la traduction de l'IA sur des phrases mises de côté (chrF) |
 | `python tools/tag_language.py` · `transcribe_ln.py` | Repèrent et transcrivent les passages en lingala des clips |
 | `python tools/review_server.py` | Interface de relecture des clips (http://localhost:8765) |
 | `python tools/train_voice.py` · `voice_server.py` | Entraînent et servent les voix VITS |
