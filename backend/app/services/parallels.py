@@ -86,6 +86,8 @@ class Parallels:
 class LingalaLessons:
     """Phrases des cours audio de lingala (français + lingala), chargées à la première demande."""
     PATH = DATASET_DIR / "knowledge" / "phrases_cours_ln.jsonl"
+    # mots outils, et surtout « te » : négation en lingala, pronom en français (« je veux te voir »)
+    STOP = frozenset("te na ya yo ye pe mpe po ba ke nga ngai".split())
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -95,7 +97,7 @@ class LingalaLessons:
         with self._lock:
             if self._par is None:
                 self._par = Parallels([{"fr": r["fr"], "nat": r["ln"], "label": "cours de lingala"}
-                                       for r in read_jsonl(self.PATH)])
+                                       for r in read_jsonl(self.PATH)], nat_stop=self.STOP)
                 log.info("Cours de lingala : %d phrases traduites", len(self._par.pairs))
             return self._par
 
