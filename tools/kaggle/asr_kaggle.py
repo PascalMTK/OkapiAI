@@ -1,0 +1,103 @@
+"""Reconnaissance vocale d'OkapiAI sur un GPU Kaggle gratuit, annoncée automatiquement à OkapiAI.
+
+À coller dans une cellule d'un notebook Kaggle (Settings : Accelerator = GPU T4, Internet = on),
+puis « Run ». Le notebook :
+  1. télécharge le serveur tools/asr_space/app.py (branche dev du dépôt) ;
+  2. le lance sur le GPU (MMS lin/swh/fra + Whisper tshiluba) ;
+  3. ouvre un tunnel Cloudflare gratuit (adresse https://….trycloudflare.com) ;
+  4. annonce cette adresse à OkapiAI (POST /api/voice/asr-register), puis la ré-annonce
+     toutes les 10 minutes tant que la cellule tourne (une session dure au plus 12 h).
+
+Deux valeurs sont nécessaires, en secrets Kaggle (Add-ons -> Secrets) ou en clair ci-dessous :
+  OKAPI_URL        adresse publique d'OkapiAI (par ex. le domaine ngrok)
+  OKAPI_ASR_TOKEN  le même secret que dans backend/.env
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+OKAPI_URL = ""        # ou secret Kaggle OKAPI_URL
+OKAPI_ASR_TOKEN = ""  # ou secret Kaggle OKAPI_ASR_TOKEN
+BRANCH = "dev"
+APP_URL = f"https://raw.githubusercontent.com/PascalMTK/OkapiAI/{BRANCH}/tools/asr_space/app.py"
+CLOUDFLARED = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+PORT = 7860
+
+
+def secret(name: str, value: str) -> str:
+    if value:
+        return value
+    try:
+        from kaggle_secrets import UserSecretsClient
+        return UserSecretsClient().get_secret(name)
+    except Exception:
+        return os.getenv(name, "")
+
+
+okapi_url = secret("OKAPI_URL", OKAPI_URL).rstrip("/")
+token = secret("OKAPI_ASR_TOKEN", OKAPI_ASR_TOKEN)
+if not okapi_url or not token:
+    sys.exit("OKAPI_URL et OKAPI_ASR_TOKEN sont nécessaires (secrets Kaggle ou valeurs en haut du script).")
+
+# 1. Serveur et dépendances (torch et transformers sont déjà présents sur Kaggle)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "fastapi", "uvicorn"], check=True)
+urllib.request.urlretrieve(APP_URL, "app.py")
+urllib.request.urlretrieve(CLOUDFLARED, "cloudflared")
+os.chmod("cloudflared", 0o755)
+
+# 2. Serveur de reconnaissance (charge les modèles en arrière-plan au démarrage)
+env = {**os.environ, "OKAPI_ASR_TOKEN": token}
+server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(PORT)],
+                          env=env, stdout=open("server.log", "w"), stderr=subprocess.STDOUT)
+
+# 3. Tunnel Cloudflare : son adresse publique s'affiche dans ses journaux
+tunnel = subprocess.Popen(["./cloudflared", "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate"],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+public = None
+for line in tunnel.stdout:
+    m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+    if m:
+        public = m.group(0)
+        break
+print("Adresse du serveur :", public, flush=True)
+
+
+def get(url: str, timeout: int = 10) -> str:
+    req = urllib.request.Request(url, headers={"X-Okapi-Token": token})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return res.read().decode("utf-8")
+
+
+# Attendre que les modèles soient chargés (premier lancement : téléchargement de ~5 Go)
+for _ in range(240):
+    try:
+        if json.loads(get(f"http://127.0.0.1:{PORT}/health")).get("loaded"):
+            break
+    except Exception:
+        pass
+    time.sleep(5)
+print("Modèles :", get(f"http://127.0.0.1:{PORT}/health"), flush=True)
+
+
+def announce() -> None:
+    data = urllib.parse.urlencode({"url": public}).encode()
+    req = urllib.request.Request(f"{okapi_url}/api/voice/asr-register", data=data, method="POST",
+                                 headers={"X-Okapi-Token": token, "ngrok-skip-browser-warning": "1",
+                                          "User-Agent": "okapi-asr-kaggle"})
+    with urllib.request.urlopen(req, timeout=60) as res:
+        print(time.strftime("%H:%M"), "annoncé à OkapiAI :", res.read().decode("utf-8")[:200], flush=True)
+
+
+# 4. Annonce, puis ré-annonce régulière (OkapiAI redémarré, coupure réseau…)
+while server.poll() is None and tunnel.poll() is None:
+    try:
+        announce()
+    except Exception as exc:
+        print(time.strftime("%H:%M"), "annonce impossible :", exc, flush=True)
+    time.sleep(600)
+print("Le serveur ou le tunnel s'est arrêté : relancez la cellule.", flush=True)

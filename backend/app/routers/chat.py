@@ -2,7 +2,7 @@
 import json
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
@@ -48,6 +48,28 @@ def voice_capabilities():
     return {"auto_detect": recognizer.auto_langs(),
             "asr": [c for c in LANGUAGES if recognizer.supports(c)],
             "tts": [c for c in LANGUAGES if synthesizer.supports(c)]}
+
+
+@router.post("/voice/asr-register")
+def voice_asr_register(url: str = Form(...), x_okapi_token: str | None = Header(None)):
+    """Le serveur de reconnaissance (notebook Kaggle, tools/kaggle/asr_kaggle.py) annonce sa
+    nouvelle adresse. Exige le secret partagé OKAPI_ASR_TOKEN et vérifie que l'adresse répond."""
+    import hmac
+    import urllib.request
+    from ..services import speech
+    if not speech.ASR_TOKEN or not hmac.compare_digest(x_okapi_token or "", speech.ASR_TOKEN):
+        raise HTTPException(403, "Jeton invalide")
+    url = url.strip().rstrip("/")
+    if not url.startswith("https://") or len(url) > 200:
+        raise HTTPException(400, "Adresse https attendue")
+    try:
+        req = urllib.request.Request(f"{url}/health", headers={"X-Okapi-Token": speech.ASR_TOKEN})
+        with urllib.request.urlopen(req, timeout=20) as res:
+            health = json.loads(res.read().decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(502, f"Le serveur annoncé ne répond pas : {exc}")
+    speech.set_remote_url(url)
+    return {"ok": True, "url": url, "server": health}
 
 
 @router.get("/tts")

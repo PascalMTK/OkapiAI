@@ -220,11 +220,35 @@ class WhisperRecognizer:
             return " ".join(s.text.strip() for s in segments).strip() or None
 
 
-ASR_URL = os.getenv("OKAPI_ASR_URL", "").rstrip("/")
+from ..config import DATA_DIR  # noqa: E402  (charge aussi backend/.env)
 ASR_TOKEN = os.getenv("OKAPI_ASR_TOKEN", "")
 ASR_REMOTE_LANGS = [l.strip() for l in os.getenv("OKAPI_ASR_REMOTE_LANGS", "ln,sw,fr,lua").split(",") if l.strip()]
 # Un Space gratuit qui se réveille charge ses modèles avant de répondre : on lui laisse le temps
 ASR_REMOTE_TIMEOUT = float(os.getenv("OKAPI_ASR_REMOTE_TIMEOUT", "150"))
+# Adresse annoncée par le serveur lui-même (notebook Kaggle derrière un tunnel dont l'adresse
+# change à chaque session : tools/kaggle/asr_kaggle.py), gardée d'un redémarrage à l'autre.
+_ASR_URL_FILE = DATA_DIR / "asr_remote_url.txt"
+
+
+def _initial_asr_url() -> str:
+    if os.getenv("OKAPI_ASR_URL"):
+        return os.getenv("OKAPI_ASR_URL", "").rstrip("/")
+    try:
+        return _ASR_URL_FILE.read_text(encoding="utf-8").strip().rstrip("/")
+    except OSError:
+        return ""
+
+
+ASR_URL = _initial_asr_url()
+
+
+def set_remote_url(url: str) -> None:
+    """Change l'adresse du serveur distant sans redémarrer OkapiAI."""
+    global ASR_URL
+    ASR_URL = url.rstrip("/")
+    _ASR_URL_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _ASR_URL_FILE.write_text(ASR_URL, encoding="utf-8")
+    log.info("Reconnaissance distante : %s", ASR_URL)
 
 
 class RemoteRecognizer:
