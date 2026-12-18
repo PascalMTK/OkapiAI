@@ -160,6 +160,12 @@ class MMSRecognizer:
                 return None
             return self._run(audio, MMS_LANGS[lang])[0] or None
 
+    def transcribe_code(self, audio, code: str) -> tuple[str, float]:
+        """(texte, confiance) avec n'importe quel adaptateur MMS : outils du dataset (tools/import_audio_local.py)."""
+        with self._lock:
+            self._load()
+            return self._run(audio, code) if self._model is not None else ("", 0.0)
+
     def detect(self, audio, langs: list[str]) -> tuple[Optional[str], Optional[str]]:
         """Essaie chaque langue et garde la transcription la plus sûre (même modèle, sans LID)."""
         with self._lock:
