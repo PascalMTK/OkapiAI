@@ -84,7 +84,7 @@ _BASE: dict[str, list[tuple[str, list[tuple[str, str]]]]] = {
                      ("grand-parent", "nkaka")]),
         ("Corps", [("tête", "ntu"), ("yeux", "meso"), ("oreille", "kutu"), ("bouche", "munoko"), ("main", "diboko"),
                    ("pied", "kulu"), ("cœur", "ntima"), ("dents", "meno")]),
-        ("Vie de tous les jours", [("maison", "nzo"), ("marché", "zandu"), ("eau", "maza"), ("nourriture", "madia"),
+        ("Vie de tous les jours", [("maison", "nzo"), ("marché", "zandu"), ("eau", "masa"), ("nourriture", "madia"),
                                    ("chien", "mbwa"), ("poule", "nsusu"), ("vache", "ngombe"), ("serpent", "nyoka")]),
         ("Verbes", [("manger", "kudia"), ("boire", "kunwa"), ("parler", "kutuba"), ("aller", "kwenda"),
                     ("aimer", "kuzola"), ("voir", "kumona"), ("acheter", "kusumba")]),

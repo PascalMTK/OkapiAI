@@ -87,7 +87,7 @@ Les langues congolaises sont parlées par des dizaines de millions de personnes,
 | 🟦 **Lingala** | ✅ correcte | ✅ `facebook/mms-1b-all` (adaptateur `lin`) | ✅ VITS Open Bible lingala (secours : `khof312/mms-tts-lin`) |
 | 🟩 **Swahili** | ✅ bonne | ✅ `facebook/mms-1b-all` (adaptateur `swh`) | ✅ `facebook/mms-tts-swh` |
 | 🟨 **Tshiluba** | 🟡 plus faible | ✅ `abdouaziiz/tshiluba` (Whisper small affiné) | 🔄 voix tshiluba en cours d'entraînement (provisoire : la voix lingala) |
-| 🟥 **Kikongo** | 🟡 plus faible | ⏳ pas encore de modèle public : on tape ce qu'on a dit | ⏳ pas encore |
+| 🟥 **Kikongo** (ya leta) | 🟢 lexique, cours et phrases traduites | 🟡 reconnaissance lingala, corrigée par le vocabulaire kikongo | 🟡 lu par la voix lingala |
 
 > [!NOTE]
 > Les réponses générées par l'IA sont signalées comme telles dans l'interface. Chaque réponse peut être **corrigée**, et la correction suit le circuit de validation.
@@ -338,6 +338,7 @@ OkapiAI/
 | `python tools/import_peace_corps.py` · `import_wikipedia.py` · `import_maloba.py` | Importent les sources texte |
 | `python tools/import_lexique_nt.py` · `import_manuels_lua.py` | Importent le lexique français/tshiluba et les phrases des manuels scolaires (usage personnel, non versionnés) |
 | `python tools/import_audio_local.py <dossier>` | Découpe et pré-transcrit des cours audio locaux (MP3) |
+| `python tools/import_kikongo.py` | Importe le kikongo ya leta : [google/smol](https://huggingface.co/datasets/google/smol) (CC BY 4.0) et le cours FSI « Kituba Basic Course » (1963) |
 | `python tools/extraire_cours.py` | Produit les phrases traduites des cours depuis `dataset/knowledge/cours_corriges.tsv` |
 | `python tools/eval_traduction.py` | Mesure la traduction de l'IA sur des phrases mises de côté (chrF) |
 | `python tools/tag_language.py` · `transcribe_ln.py` | Repèrent et transcrivent les passages en lingala des clips |
@@ -369,7 +370,7 @@ Les tests couvrent le circuit complet : seuil des 10 contributeurs, anti-spam, v
 - [x] Voix lingala claire (VITS Open Bible)
 - [ ] Voix tshiluba entraînée *(en cours)*
 - [ ] Voix lingala avec l'accent d'un locuteur du corpus
-- [ ] Reconnaissance vocale et voix du kikongo
+- [ ] Reconnaissance vocale et voix propres au kikongo (aucun modèle public)
 - [ ] Limitation de débit et nettoyage automatique des audios non utilisés
 - [ ] Application mobile
 

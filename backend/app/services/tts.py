@@ -125,7 +125,7 @@ def national_text(text: str, lang: str) -> str:
     from .frenchspeak import for_national_voice
     try:
         from .hearing import for_lang
-        h = for_lang("ln" if lang == "kg" else lang)
+        h = for_lang(lang)
         is_french = h.is_french if h is not None else None
     except Exception:
         is_french = None

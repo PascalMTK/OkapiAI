@@ -62,12 +62,13 @@ class Purity:
             from .basics import BASICS
             from .hearing import for_lang
             from .vocab import _BASE
+            from .vocab_kg import COMMON as COMMON_KG, vocab_kg
             from .vocab_lua import COMMON, vocab_lua
 
             def base(code):
                 return {key(f): _plain(n) for _, pairs in _BASE.get(code, []) for f, n in pairs if " " not in key(f)}
             direct = base(lang)
-            common = COMMON_FR if lang == "ln" else COMMON if lang == "lua" else {}
+            common = COMMON_FR if lang == "ln" else COMMON if lang == "lua" else COMMON_KG if lang == "kg" else {}
             direct = {**{key(f): _plain(n[0]) for f, n in common.items() if " " not in f}, **direct,
                       **_LINKS.get(lang, {})}
             national = {w for n in base(lang).values() for w in key(n).split()}
@@ -87,6 +88,10 @@ class Purity:
                     if fr in direct and " " not in ln and len(ln) > 3 and key(ln) not in known:
                         direct.setdefault(key(ln), direct[fr])
                 national.update(w for k in vocab_lua._lua for w in k.split())
+            elif lang == "kg":
+                vocab_kg.size()
+                lexicon._load()
+                national.update(w for k in vocab_kg._kg for w in k.split() if k not in vocab_kg._fr)
             # un mot qui existe dans la langue n'est jamais un mélange (« mama », « tata »)
             if lang == "lua":      # lingala, même s'il traîne dans quelques phrases du corpus
                 direct["lelo"] = "lelu"
@@ -96,6 +101,7 @@ class Purity:
 
     def _equivalents(self, lang: str, k: str) -> list[str]:
         """Mots de la langue pour un mot français, formes fléchies comprises (« marchés » -> zando)."""
+        from .vocab_kg import vocab_kg
         from .vocab_lua import vocab_lua
         for c in candidates(k):
             if c in self._direct[lang]:
@@ -104,6 +110,8 @@ class Purity:
             found = next((w for w in map(lexicon.reverse, candidates(k)) if w), [])
         elif lang == "lua" and any(c in lexicon._fr for c in candidates(k)):   # vrai mot français
             found = vocab_lua.reverse(k)
+        elif lang == "kg" and any(c in lexicon._fr for c in candidates(k)):
+            found = vocab_kg.reverse(k)
         else:
             found = []
         return [_plain(w) for w in found[:3] if key(w) != k]
@@ -155,9 +163,10 @@ class Purity:
 
     def invented(self, lang: str, text: str, message: str = "") -> list[str]:
         """Mots de `text` introuvables dans la langue (dictionnaires, corpus, formes conjuguées) : souvent
-        inventés par l'IA (« kurantsha » pour « kusumba »). Lingala et tshiluba seulement : il faut un
-        grand vocabulaire. Les mots de l'utilisateur, les citations et les noms propres sont ignorés."""
+        inventés par l'IA (« kurantsha » pour « kusumba »). Pas en swahili : il faut un grand
+        vocabulaire. Les mots de l'utilisateur, les citations et les noms propres sont ignorés."""
         from .hearing import for_lang
+        from .vocab_kg import vocab_kg
         from .vocab_lua import lua_key, vocab_lua
         heard = for_lang(lang)
         if heard is None:
@@ -175,7 +184,8 @@ class Purity:
                 continue
             # « kukuambuluisha » : ku + ku (te) + ambuluisha, verbe connu avec un complément
             verb = re.sub(r"^ku(?:ku|mu|ba|tu|nu|di|ci|bi)(?=\w{4})", "ku", lua_key(w))
-            known = (lua_key(w) in self._lua_forms or verb in self._lua_forms or vocab_lua.lemma(w)) if lang == "lua" else heard._known(k)
+            known = (lua_key(w) in self._lua_forms or verb in self._lua_forms or vocab_lua.lemma(w)) if lang == "lua" \
+                else vocab_kg.knows(k) if lang == "kg" else heard._known(k)
             if not known:
                 out.append(k)
         return out

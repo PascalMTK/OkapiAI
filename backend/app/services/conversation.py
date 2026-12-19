@@ -25,6 +25,7 @@ from ..similarity import normalize, similarity
 from . import translator
 from .basics import basic_reply
 from .corpus import corpus, corpus_lua
+from .vocab_kg import vocab_kg
 from .vocab_lua import vocab_lua
 from .frenchforms import candidates
 from .lexicon import COMMON_FR, key, lexicon
@@ -101,13 +102,19 @@ def parse_phrase_request(message: str) -> Optional[str]:
     return None
 
 
+def dictionary(lang: str, french: str) -> list[str]:
+    """Mots de la langue pour un mot ou une expression en français (aucun pour le swahili)."""
+    source = {"ln": lexicon, "lua": vocab_lua, "kg": vocab_kg}.get(lang)
+    return source.reverse(french) if source else []
+
+
 def polish(lang: str, message: str, reply: str, french: Optional[str]) -> tuple[str, Optional[str]]:
     """Relit une réponse de l'IA : pas de mélange (« na marché » -> « na zando »), pas de mot inventé."""
     reply, new = purity.clean(lang, message, reply, lambda r, w: claude_chat.rewrite(lang, r, w))
     french = new or french
     unknown = purity.invented(lang, reply, message)
     if unknown and french:
-        hints = (vocab_lua.examples_for(french) if lang == "lua"
+        hints = (vocab_lua.examples_for(french) if lang == "lua" else vocab_kg.examples_for(french) if lang == "kg"
                  else lexicon.examples_for(french) + lessons_ln.get().examples_for_ai(french, limit=4))
         fixed = claude_chat.repair(lang, reply, french, unknown, hints)
         # gardée seulement si elle est vraiment meilleure
@@ -125,7 +132,8 @@ def answer_phrase(db: Session, lang: str, phrase: str) -> dict:
     if t["method"] == "dataset":
         out.update(reply=t["translation"], method="dataset", audio_url=t.get("audio_url"))
         return out
-    hints = vocab_lua.examples_for(phrase) if lang == "lua" else []
+    hints = (vocab_lua.examples_for(phrase) if lang == "lua"
+             else vocab_kg.examples_for(phrase, sentences=8) if lang == "kg" else [])
     if lang == "ln":  # mots du dictionnaire pour chaque mot français de la phrase
         for w in dict.fromkeys(re.findall(r"[\wàâçéèêëîïôûùüœ'-]+", phrase.lower())):
             w = re.sub(r"^(?:l|d|j|m|t|s|n|qu)'", "", w)
@@ -228,7 +236,7 @@ def translate_french(db: Session, lang: str, text: str) -> dict:
         out.update(reply=_cap(t["translation"]), method="dataset", audio_url=t.get("audio_url"))
         return out
     # phrase enseignée telle quelle dans un cours : « je ne sais pas » -> nayebi te
-    lesson = lessons_ln.get().exact(source) if lang == "ln" else None
+    lesson = lessons_ln.get().exact(source) if lang == "ln" else vocab_kg.exact(source) if lang == "kg" else None
     if lesson and len(_tokens(source)) >= 2:
         out.update(reply=_cap(lesson["nat"]), method="lexique")
         return out
@@ -239,7 +247,7 @@ def translate_french(db: Session, lang: str, text: str) -> dict:
         if len(toks) >= 2 and toks[0] in {"le", "la", "les", "un", "une", "des", "du", "de", "au", "aux"}:
             candidates.append(" ".join(toks[1:]))
         for c in candidates:
-            words = lexicon.reverse(c) if lang == "ln" else vocab_lua.reverse(c) if lang == "lua" else []
+            words = dictionary(lang, c)
             if words:
                 first = _plain(words[0])
                 out.update(reply=_cap(first), method="lexique",
@@ -327,18 +335,17 @@ def answer_word_question(db: Session, lang: str, kind: str, term: str, history: 
                            word={"term": term, "meanings": meanings},
                            example=corpus.example_with(term) or corpus.example_with(main["word"]))
                 return out
-        if lang == "lua":
-            m = vocab_lua.describe(term)
+        if lang in ("lua", "kg"):
+            m = (vocab_lua if lang == "lua" else vocab_kg).describe(term)
             if m:
                 reply, fr = _say(lang, "sens", w=term, s=m["sens"], p=f" ({m['note']})" if m["note"] else "")
                 out.update(reply=reply, reply_fr=fr, method="lexique", word={"term": term, "meanings": [m]},
-                           example=corpus_lua.example_with(term))
+                           example=corpus_lua.example_with(term) if lang == "lua" else None)
                 return out
     else:
         # « comment dit-on X ? » : traduction validée, puis dictionnaire inversé
         t = translator.translate(db, term, "fr", lang)
-        words = [t["translation"]] if t["method"] == "dataset" else (
-            lexicon.reverse(term) if lang == "ln" else vocab_lua.reverse(term) if lang == "lua" else [])
+        words = [t["translation"]] if t["method"] == "dataset" else dictionary(lang, term)
         if words:
             reply, _ = _say(lang, "traduire", t=term, w=f" »{ou}« ".join(words[:2]))
             fr = _SAY_FR["traduire"].format(lang=LANGUAGES[lang].lower(), t=term, w=" » ou « ".join(words[:2]))
@@ -352,7 +359,8 @@ def answer_word_question(db: Session, lang: str, kind: str, term: str, history: 
     # 3. IA (si configurée), sinon : « je ne connais pas encore ce mot »
     question = f"Que veut dire « {term} » ?" if kind == "sens" else f"Comment dit-on « {term} » en {LANGUAGES[lang]} ?"
     hints = (lexicon.examples_for(term) + corpus.examples_for_ai(term, k=4) if lang == "ln"
-             else vocab_lua.examples_for(term) + corpus_lua.examples_for_ai(term, k=4) if lang == "lua" else [])
+             else vocab_lua.examples_for(term) + corpus_lua.examples_for_ai(term, k=4) if lang == "lua"
+             else vocab_kg.examples_for(term) if lang == "kg" else [])
     ai = claude_chat.reply(lang, question, history, hints)
     if ai:
         out.update(reply=ai["reply"], reply_fr=ai["reply_fr"], method="ia")
@@ -447,6 +455,8 @@ def converse(db: Session, lang: str, message: str, history: list[dict], voice: b
                      + corpus.examples_for_ai(message))
     elif lang == "lua":
         examples += vocab_lua.examples_for(message) + corpus_lua.examples_for_ai(message, k=4)
+    elif lang == "kg":
+        examples += vocab_kg.examples_for(message)
     ai = claude_chat.reply(lang, message, history, examples, voice=voice)
     if ai:
         reply, french = polish(lang, message, ai["reply"], ai["reply_fr"])

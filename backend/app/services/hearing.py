@@ -25,6 +25,8 @@ LRSC = DATASET_DIR / "sources" / "lrsc" / "metadata.jsonl"
 # Phrases tshiluba (textes publics + transcriptions d'enregistrements), voir tools/import_tshiluba.py
 TSHILUBA = DATASET_DIR / "sources" / "tshiluba" / "phrases.jsonl"
 TSHILUBA_ECOLE = DATASET_DIR / "sources" / "tshiluba" / "phrases_ecole.jsonl"   # tools/import_manuels_lua.py
+# Kikongo ya leta : tools/import_kikongo.py
+KIKONGO = [DATASET_DIR / "sources" / "kikongo" / f for f in ("mots.jsonl", "phrases.jsonl")]
 PHRASE_CUTOFF = 0.82   # ressemblance minimale pour reconnaître une phrase courante entière
 
 
@@ -69,6 +71,7 @@ class Hearing:
             from .basics import BASICS
             freq: Counter = Counter()
             corpora = [(LRSC, "lingala", 1)] if self.lang == "ln" else \
+                [(p, "kg", 1) for p in KIKONGO] if self.lang == "kg" else \
                 [(TSHILUBA, "text", 1), (TSHILUBA_ECOLE, "text", 3)]    # langue courante : compte plus que la Bible
             for corpus, field, weight in corpora:
                 if not corpus.exists():
@@ -170,11 +173,42 @@ class Hearing:
             return w
         return self._by_soft[best]
 
+    def _split(self, w: str) -> Optional[list[str]]:
+        """« kesosa » -> ["ke", "sosa"] : mots collés par la reconnaissance (kikongo, où les petits mots
+        ke, me, na, ya se disent d'un souffle avec le suivant). None si le découpage n'est pas sûr."""
+        def parts(s, depth):
+            if self._freq[s] >= 3:
+                yield [s]
+            if depth:
+                for i in range(2, len(s) - 1):
+                    if self._freq[s[:i]] >= 20:              # seul un mot très courant se détache devant
+                        for rest in parts(s[i:], depth - 1):
+                            yield [s[:i], *rest]
+        found = [p for p in parts(w, 2) if len(p) > 1]
+        return max(found, key=lambda p: (-len(p), min(self._freq[x] for x in p))) if found else None
+
+    def _resegment(self, words: list[str]) -> list[str]:
+        """Recolle (« bake to » -> bakento) puis redécoupe (« bikabeto » -> bika beto) les mots inconnus."""
+        out, i = [], 0
+        while i < len(words):
+            w = words[i]
+            if i + 1 < len(words) and (self._freq[w] < 3 or self._freq[words[i + 1]] < 3):
+                joined = self._by_soft.get(self._soft(w + words[i + 1]))
+                if joined and len(joined) >= 5 and self._freq[joined] >= 3:
+                    out.append(joined)
+                    i += 2
+                    continue
+            out += (self._split(w) or [w]) if self._freq[w] < 3 and len(w) >= 4 else [w]
+            i += 1
+        return out
+
     def correct(self, text: str) -> dict:
         """{"text": phrase comprise, "heard": phrase entendue, "fixes": [[entendu, compris], …]}"""
         self._load()
         heard = (text or "").strip()
         words = key(heard).split()
+        if self.lang == "kg":
+            words = self._resegment(words)
         out, i = [], 0
         while i < len(words):
             w = words[i]
@@ -205,7 +239,7 @@ class Hearing:
 
 
 hearing = Hearing("ln")
-_BY_LANG = {"ln": hearing, "lua": Hearing("lua")}
+_BY_LANG = {"ln": hearing, "lua": Hearing("lua"), "kg": Hearing("kg")}
 
 
 def for_lang(lang: str) -> Optional[Hearing]:
