@@ -25,10 +25,12 @@ DATASET_DIR = Path(os.getenv("OKAPI_DATASET_DIR", ROOT_DIR / "dataset"))
 
 DATA_DIR = Path(os.getenv("OKAPI_DATA_DIR", BASE_DIR / "data"))
 AUDIO_DIR = DATA_DIR / "audio"
+LECTURES_DIR = DATA_DIR / "lectures"                        # phrases lues à voix haute (privé, jamais versionné)
 MODEL_DIR = Path(os.getenv("OKAPI_MODEL_DIR", BASE_DIR / "models" / "okapi-nllb"))
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+LECTURES_DIR.mkdir(parents=True, exist_ok=True)
 
 DATABASE_URL = os.getenv("OKAPI_DATABASE_URL", f"sqlite:///{(DATA_DIR / 'okapiai.db').as_posix()}")
 

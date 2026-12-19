@@ -102,3 +102,20 @@ class TrainingEntry(Base):
     approved_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     proposition: Mapped[Proposition] = relationship(back_populates="training_entry")
+
+
+class Lecture(Base):
+    """Phrase lue à voix haute pour entraîner la voix et l'écoute (kikongo).
+    Sans `audio_path` : phrase signalée comme incorrecte par la personne."""
+    __tablename__ = "lectures"
+    __table_args__ = (Index("uq_lecture_user_phrase", "user_id", "lang", "sentence_key", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    lang: Mapped[str] = mapped_column(String(8))
+    sentence_key: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(Text)
+    audio_path: Mapped[Optional[str]] = mapped_column(String(64))
+    seconds: Mapped[float] = mapped_column(default=0.0)
+    voice_consent: Mapped[bool] = mapped_column(default=False)   # accepte une voix de synthèse à partir de la sienne
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

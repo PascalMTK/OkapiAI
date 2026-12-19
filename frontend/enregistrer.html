@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Prêter sa voix en kikongo · OkapiAI</title>
+  <link rel="icon" type="image/png" href="/assets/logo-mark.png">
+  <style>
+    :root { --bg:#f6f7fb; --card:#fff; --line:#dfe4ee; --text:#0f172a; --soft:#52607a; --blue:#0057c2; --red:#ce1021; --ok:#047857; --warn:#b45309; }
+    .dark { --bg:#050a16; --card:#0f1a31; --line:#22304f; --text:#f1f5f9; --soft:#a3b1c9; --blue:#3b9cff; --red:#f0485a; --ok:#34d399; --warn:#fbbf24; color-scheme:dark; }
+    * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 Inter, system-ui, sans-serif; }
+    main { max-width:720px; margin:0 auto; padding:20px 16px 48px; display:grid; gap:16px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+    h1 { font-size:24px; line-height:1.25; margin:0; text-wrap:balance; }
+    h2 { font-size:17px; margin:0 0 8px; }
+    p { margin:0 0 10px; }
+    a { color:var(--blue); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; }
+    .soft { color:var(--soft); font-size:14px; }
+    .phrase { font-size:clamp(24px, 5.5vw, 34px); line-height:1.3; font-weight:700; margin:0 0 8px; text-wrap:balance; overflow-wrap:anywhere; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    button { font:inherit; font-weight:600; border-radius:12px; padding:11px 18px; min-height:46px; border:1px solid var(--line); background:transparent; color:var(--text); cursor:pointer; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+    .main { background:#0057c2; border-color:#0057c2; color:#fff; }
+    .rec { background:#ce1021; border-color:#ce1021; color:#fff; min-width:210px; }
+    .link { border:0; padding:8px 4px; color:var(--soft); text-decoration:underline; font-weight:500; }
+    input[type=text], input[type=password] { font:inherit; width:100%; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+    label.check { display:flex; gap:10px; align-items:flex-start; margin:0 0 12px; }
+    label.check input { width:20px; height:20px; margin-top:2px; flex:none; }
+    label.field { display:block; margin:0 0 12px; font-weight:600; font-size:14px; }
+    .bar { height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+    .bar i { display:block; height:100%; width:0; background:var(--blue); }
+    .level i { background:var(--ok); }
+    .msg { min-height:24px; margin:12px 0 0; font-weight:600; font-size:15px; }
+    .msg.bad { color:var(--warn); } .msg.good { color:var(--ok); }
+    audio { width:100%; margin-top:14px; }
+    ul { list-style:none; padding:0; margin:0; }
+    li { display:flex; gap:10px; align-items:center; justify-content:space-between; padding:8px 0; border-top:1px solid var(--line); }
+    li span { min-width:0; overflow-wrap:anywhere; }
+    li button { min-height:36px; padding:5px 12px; font-size:14px; }
+    ol { margin:0; padding-left:20px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Prêtez votre voix au kikongo</h1>
+    <a href="/">Retour à OkapiAI</a>
+  </header>
+
+  <p id="blocked" class="card" hidden></p>
+
+  <form id="login" class="card" hidden>
+    <h2>Votre compte</h2>
+    <p class="soft">Un compte par personne : OkapiAI doit savoir quelles phrases viennent de la même voix.</p>
+    <label class="field">Nom d'utilisateur <input type="text" name="username" required minlength="3" maxlength="64" autocomplete="username"></label>
+    <label class="field">Mot de passe <input type="password" name="password" required minlength="6" maxlength="128" autocomplete="current-password"></label>
+    <div class="row">
+      <button class="main" value="login">Se connecter</button>
+      <button value="register">Créer mon compte</button>
+    </div>
+    <p id="login-msg" class="msg bad" role="alert"></p>
+  </form>
+
+  <section id="consent" class="card" hidden>
+    <h2>Avant de commencer</h2>
+    <p>Compte : <strong id="who"></strong> <button id="switch" class="link">Ce n'est pas moi</button></p>
+    <label class="check"><input id="ok-hearing" type="checkbox"><span>J'accepte que mes enregistrements servent à apprendre à OkapiAI à comprendre le kikongo.</span></label>
+    <label class="check"><input id="ok-voice" type="checkbox"><span>J'accepte aussi qu'OkapiAI parle avec une voix créée à partir de la mienne, qui pourra lui ressembler. (facultatif)</span></label>
+    <p class="soft">Vos enregistrements restent sur le serveur d'OkapiAI et ne sont pas publiés. Vous pouvez les supprimer sur cette page : ils ne serviront plus aux prochains entraînements, mais un modèle déjà entraîné ne les oublie pas.</p>
+    <h2>Pour un bon son</h2>
+    <ol class="soft">
+      <li style="display:list-item;border:0;padding:2px 0">Choisissez un endroit calme, sans musique ni ventilateur.</li>
+      <li style="display:list-item;border:0;padding:2px 0">Gardez le micro à environ une main de votre bouche.</li>
+      <li style="display:list-item;border:0;padding:2px 0">Lisez exactement le texte affiché, d'une voix naturelle.</li>
+    </ol>
+    <p></p>
+    <button id="start" class="main" disabled>Commencer</button>
+  </section>
+
+  <section id="reader" hidden class="card">
+    <p id="phrase" class="phrase" lang="kg"></p>
+    <p id="french" class="soft"></p>
+    <div class="bar level" aria-hidden="true"><i id="level"></i></div>
+    <audio id="player" controls hidden></audio>
+    <p id="msg" class="msg" role="status"></p>
+    <div class="row">
+      <button id="rec" class="rec">Enregistrer</button>
+      <button id="save" class="main" disabled>Garder et continuer</button>
+    </div>
+    <div class="row">
+      <button id="skip" class="link">Passer</button>
+      <button id="flag" class="link">Cette phrase est incorrecte</button>
+    </div>
+    <p class="soft">Au clavier : Espace pour enregistrer ou arrêter, Entrée pour garder.</p>
+  </section>
+
+  <section id="stats" hidden class="card">
+    <h2 id="total"></h2>
+    <div class="bar"><i id="goal"></i></div>
+    <p class="soft" style="margin-top:8px">Objectif pour créer une voix : environ 1 heure, en plusieurs séances. Pour l'écoute, chaque phrase compte.</p>
+    <ul id="mine"></ul>
+    <button id="all" class="link" hidden>Afficher tous mes enregistrements</button>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const LANG = "kg", GOAL_S = 3600, MAX_S = 12, MIN_S = 0.8;
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* sans importance */ } } };
+let token = store.get("okapi_token"), queue = [], current = null, wav = null, busy = false, skipped = new Set(), shown = 10;
+document.documentElement.classList.toggle("dark", store.get("okapi_theme") === "dark");
+
+async function api(path, { method = "GET", form, json } = {}) {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  if (json) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, { method, headers, body: json ? JSON.stringify(json) : form });
+  if (res.status === 401 && !path.startsWith("/api/auth/")) { show("login"); throw new Error("Veuillez vous reconnecter."); }
+  if (!res.ok) {
+    const d = (await res.json().catch(() => ({}))).detail;
+    throw Object.assign(new Error(typeof d === "string" ? d : "Vérifiez les champs et réessayez."), { status: res.status });
+  }
+  return path.endsWith("/audio") ? res.blob() : res.json();
+}
+const form = (o) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.append(k, v); return f; };
+function show(name) {
+  for (const id of ["login", "consent", "reader"]) $("#" + id).hidden = id !== name;
+  $("#stats").hidden = name !== "reader";
+}
+function say(text, cls = "") { $("#msg").textContent = text; $("#msg").className = "msg " + cls; }
+
+// ---------- Micro : son brut (sans filtre du navigateur), en WAV 16 bits mono ----------
+const WORKLET = `registerProcessor("grab", class extends AudioWorkletProcessor {
+  process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; } });`;
+const mic = { ctx: null, stream: null, on: false, starting: false, chunks: [], n: 0 };
+async function openMic() {
+  if (mic.ctx && mic.stream.active) { await mic.ctx.resume(); return; }
+  mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  mic.ctx = new AudioContext();
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+  await mic.ctx.audioWorklet.addModule(url);
+  URL.revokeObjectURL(url);
+  const node = new AudioWorkletNode(mic.ctx, "grab", { numberOfOutputs: 0 });
+  node.port.onmessage = ({ data }) => {
+    if (!mic.on) return;
+    mic.chunks.push(data); mic.n += data.length;
+    let peak = 0;
+    for (const v of data) peak = Math.max(peak, Math.abs(v));
+    $("#level").style.width = `${Math.min(100, peak * 130)}%`;
+    if (mic.n / mic.ctx.sampleRate >= MAX_S - 0.1) stopRec();
+  };
+  mic.ctx.createMediaStreamSource(mic.stream).connect(node);
+}
+function encode() {
+  const rate = mic.ctx.sampleRate, v = new DataView(new ArrayBuffer(44 + mic.n * 2));
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + mic.n * 2, true); str(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, mic.n * 2, true);
+  let o = 44, peak = 0, clipped = 0;
+  for (const c of mic.chunks) for (const x of c) {
+    const a = Math.abs(x); if (a > peak) peak = a; if (a >= 0.998) clipped++;
+    v.setInt16(o, Math.max(-1, Math.min(1, x)) * 32767, true); o += 2;
+  }
+  return { blob: new Blob([v], { type: "audio/wav" }), seconds: mic.n / rate, peak, clipped: clipped / Math.max(1, mic.n) };
+}
+async function startRec() {
+  if (mic.starting || busy || !current) return;
+  mic.starting = true;
+  try { await openMic(); } catch { mic.starting = false; return say("Micro inaccessible : autorisez-le dans votre navigateur.", "bad"); }
+  mic.starting = false; mic.chunks = []; mic.n = 0; mic.on = true;
+  setWav(null);
+  $("#rec").textContent = "Arrêter";
+  $("#skip").disabled = $("#flag").disabled = true;
+  say("Parlez, OkapiAI vous écoute…");
+}
+function stopRec() {
+  if (!mic.on) return;
+  mic.on = false;
+  $("#level").style.width = "0";
+  $("#rec").textContent = "Réenregistrer";
+  $("#skip").disabled = $("#flag").disabled = false;
+  const r = encode();
+  const bad = r.seconds < MIN_S ? "Trop court : lisez la phrase entière."
+    : r.peak < 0.05 ? "On vous entend à peine : rapprochez-vous du micro."
+    : r.clipped > 0.001 ? "Le son sature : éloignez-vous un peu du micro." : "";
+  setWav(r.blob, !bad);
+  say(bad || "Réécoutez si vous le souhaitez, puis gardez.", bad ? "bad" : "good");
+}
+function setWav(blob, good = false) {
+  const p = $("#player");
+  if (p.src) URL.revokeObjectURL(p.src);
+  p.hidden = !blob;
+  if (blob) p.src = URL.createObjectURL(blob); else p.removeAttribute("src");
+  wav = good ? blob : null;
+  $("#save").disabled = !wav;
+}
+
+// ---------- Phrases ----------
+async function advance() {
+  if (!queue.length) {
+    const r = await api(`/api/lectures/next?lang=${LANG}`);
+    progress(r.progress);
+    queue = r.sentences.filter((s) => !skipped.has(s.key));
+    if (!queue.length && skipped.size) { skipped.clear(); queue = r.sentences; }   // tout passé : on repropose
+  }
+  current = queue.shift() || null;
+  setWav(null);
+  $("#rec").textContent = "Enregistrer";
+  $("#rec").disabled = $("#skip").disabled = $("#flag").disabled = !current;
+  $("#phrase").textContent = current ? current.text : "Vous avez lu toutes les phrases. Merci beaucoup !";
+  $("#french").textContent = current ? `En français (traduction automatique) : ${current.fr}` : "";
+}
+function progress(p) {
+  const m = Math.floor(p.seconds / 60), s = Math.round(p.seconds % 60);
+  $("#total").textContent = `${p.count} phrase${p.count > 1 ? "s" : ""} enregistrée${p.count > 1 ? "s" : ""} · ${m} min ${s} s`;
+  $("#goal").style.width = `${Math.min(100, (p.seconds / GOAL_S) * 100)}%`;
+}
+async function loadMine() {
+  const rows = await api(`/api/lectures/mine?lang=${LANG}&limit=${shown}`), ul = $("#mine");
+  ul.replaceChildren(...rows.map((r) => {
+    const li = document.createElement("li"), span = document.createElement("span"), box = document.createElement("div");
+    span.textContent = r.text; box.className = "row"; box.style.flexWrap = "nowrap";
+    const btn = (label, run) => { const b = document.createElement("button"); b.textContent = label; b.setAttribute("aria-label", `${label} : ${r.text}`); b.onclick = () => act(run); box.append(b); };
+    btn("Écouter", async () => {
+      const url = URL.createObjectURL(await api(`/api/lectures/${r.id}/audio`)), a = new Audio(url);
+      a.onended = () => URL.revokeObjectURL(url);
+      await a.play();
+    });
+    btn("Supprimer", async () => {
+      if (!confirm("Supprimer définitivement cet enregistrement ?")) return;
+      progress((await api(`/api/lectures/${r.id}`, { method: "DELETE" })).progress);
+      await loadMine();
+    });
+    li.append(span, box);
+    return li;
+  }));
+  $("#all").hidden = rows.length < shown;
+}
+async function act(run) {            // une seule action à la fois
+  if (busy || mic.on) return;
+  busy = true;
+  try { await run(); } catch (e) { say(e.message, "bad"); } finally { busy = false; }
+}
+const save = () => wav && act(async () => {
+  $("#save").disabled = true;
+  try {
+    const f = form({ lang: LANG, key: current.key, consent: true, voice_consent: $("#ok-voice").checked });
+    f.append("audio", wav, "lecture.wav");
+    progress((await api("/api/lectures", { method: "POST", form: f })).progress);
+  } catch (e) {
+    if (e.status !== 409) { $("#save").disabled = !wav; throw e; }   // 409 : déjà lue, on avance
+  }
+  await advance();
+  say("Enregistré. Phrase suivante.", "good");
+  await loadMine();
+});
+$("#rec").onclick = () => (mic.on ? stopRec() : startRec());
+$("#save").onclick = save;
+$("#skip").onclick = () => act(async () => { skipped.add(current.key); say(""); await advance(); });
+$("#flag").onclick = () => act(async () => {
+  await api("/api/lectures/flag", { method: "POST", form: form({ lang: LANG, key: current.key }) });
+  await advance(); say("Merci, cette phrase sera relue.", "good");
+});
+document.addEventListener("keydown", (e) => {
+  if ($("#reader").hidden || e.repeat || e.target.closest("button, input, a, audio") && e.target.id !== "rec" && e.target.id !== "save") return;
+  if (e.code === "Space") { e.preventDefault(); $("#rec").click(); }
+  else if (e.code === "Enter") { e.preventDefault(); if (!mic.on) save(); }
+});
+document.addEventListener("keyup", (e) => { if (e.code === "Space" && ["rec", "save"].includes(e.target.id)) e.preventDefault(); });
+
+// ---------- Compte et accord ----------
+$("#login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target), how = e.submitter?.value || "login";
+  try {
+    const r = await api(`/api/auth/${how}`, { method: "POST", json: { username: f.get("username").trim(), password: f.get("password") } });
+    token = r.token; $("#who").textContent = r.user.username; shown = 10; store.set("okapi_token", token);
+    queue = []; skipped.clear();
+    $("#ok-hearing").checked = $("#ok-voice").checked = false; $("#start").disabled = true;
+    $("#login-msg").textContent = ""; e.target.reset(); show("consent");
+  } catch (err) { $("#login-msg").textContent = err.message; }
+});
+$("#ok-hearing").onchange = (e) => { $("#start").disabled = !e.target.checked; };
+$("#all").onclick = () => act(async () => { shown = 2000; await loadMine(); });
+$("#switch").onclick = () => { token = null; store.set("okapi_token", ""); show("login"); };
+$("#start").onclick = () => act(async () => { show("reader"); await advance(); await loadMine(); });
+
+(async () => {
+  if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
+    $("#blocked").hidden = false;
+    $("#blocked").textContent = "Le navigateur bloque le micro sur cette adresse. Ouvrez la page sur l'ordinateur où OkapiAI est installé (http://127.0.0.1:" + (location.port || 80) + "/enregistrer.html) ou par une adresse https.";
+    return;
+  }
+  if (!token) return show("login");
+  try { $("#who").textContent = (await api("/api/auth/me")).username; show("consent"); } catch { token = null; show("login"); }
+})();
+</script>
+</body>
+</html>
