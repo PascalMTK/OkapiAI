@@ -80,12 +80,27 @@ server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host",
 # 3. Tunnel Cloudflare : son adresse publique s'affiche dans ses journaux
 tunnel = subprocess.Popen(["./cloudflared", "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+import threading
+found = threading.Event()
 public = None
-for line in tunnel.stdout:
-    m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
-    if m:
-        public = m.group(0)
-        break
+
+
+def _read_tunnel() -> None:
+    # Lit les journaux du tunnel jusqu'au bout : un tuyau jamais vidé finit par se remplir
+    # et bloque cloudflared au bout de quelques heures (le tunnel ne répond plus)
+    global public
+    for line in tunnel.stdout:
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+        if m and public is None:
+            public = m.group(0)
+            found.set()
+    found.set()
+
+
+threading.Thread(target=_read_tunnel, daemon=True).start()
+found.wait(120)
+if not public:
+    sys.exit("Le tunnel Cloudflare n'a pas donné d'adresse : relancez la cellule.")
 print("Adresse du serveur :", public, flush=True)
 
 
