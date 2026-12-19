@@ -68,6 +68,10 @@ def voice_asr_register(url: str = Form(...), x_okapi_token: str | None = Header(
             health = json.loads(res.read().decode("utf-8"))
     except Exception as exc:
         raise HTTPException(502, f"Le serveur annoncé ne répond pas : {exc}")
+    # Un ancien notebook encore ouvert (code sans « ln_voice », voix lingala qui murmure)
+    # ne doit pas reprendre la place du serveur à jour : on le refuse
+    if not health.get("ln_voice"):
+        raise HTTPException(409, "Serveur périmé : relancer la cellule Kaggle pour prendre le code à jour")
     speech.set_remote_url(url)
     return {"ok": True, "url": url, "server": health}
 
