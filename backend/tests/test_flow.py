@@ -500,6 +500,26 @@ def test_course_lessons():
     assert basic_reply("lua", "Malu kayi ?")
 
 
+def test_no_language_mix():
+    """Aucun mot français dans une réponse quand la langue a le sien ; citations et noms propres gardés."""
+    from app.services.purity import purity
+    clean = lambda lang, text, rw=None, msg="x": purity.clean(lang, msg, text, rw)[0]
+    assert clean("ln", "Kende malamu na marché.") == "Kende malamu na zando."
+    assert clean("ln", "Nakei na <fr>marché</fr>.") == "Nakei na zando."
+    assert clean("lua", "Ndi nya ku marché.") == "Ndi nya ku tshisalu."
+    assert clean("sw", "Ninaenda na voiture.") == "Ninaenda na gari."
+    for same in ("« ndako » elingi koloba « maison ».", "Nazali na Kinshasa na mama na ngai.", "Benga ngai na telefone."):
+        assert clean("ln", same) == same
+    assert clean("ln", "Balobaka <fr>maison</fr>.", msg="ndako na français ?") == "Balobaka <fr>maison</fr>."
+    calls = []
+    def rewrite(reply, words):
+        calls.append(words)
+        return {"reply": "Mokolo malamu na yo.", "reply_fr": "Bonne journée à vous."}
+    assert purity.clean("ln", "x", "Bonne famille na yo.", rewrite) == ("Mokolo malamu na yo.", "Bonne journée à vous.")
+    assert calls and "famille" in calls[0]
+    assert clean("ln", "Bonne famille na yo.", lambda r, w: None)      # IA absente : pas d'erreur
+
+
 def test_learning_games():
     """Quiz rapide et jeu de mémoire : toutes les langues, même sans phrase validée."""
     with TestClient(app) as c:
@@ -522,6 +542,7 @@ def test_learning_games():
 
 
 if __name__ == "__main__":
+    test_no_language_mix()
     test_course_lessons()
     test_learning_games()
     test_gpu_released_during_training()
