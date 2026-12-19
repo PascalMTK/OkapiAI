@@ -56,9 +56,12 @@ AUTO_DOWNLOAD = os.getenv("OKAPI_TTS_AUTO_DOWNLOAD") == "1"
 ENABLED = os.getenv("OKAPI_TTS", "on") != "off"
 TTS_DIR = AUDIO_DIR / "tts"
 MAX_CHARS = 600
-CACHE_VERSION = "v4"  # à changer quand la préparation du texte change (invalide l'ancien cache)
-PAUSE_S = 0.35        # silence entre deux phrases
-LEAD_S = 0.15         # silence avant le son (la 1re syllabe n'est plus avalée par le navigateur)
+CACHE_VERSION = "v5"  # à changer quand la préparation du texte ou les réglages de voix changent
+PAUSE_S = 0.22        # silence naturel entre deux phrases (après rognage des silences internes VITS)
+LEAD_S = 0.08         # court silence avant le son (évite que le navigateur avale la 1re syllabe)
+MMS_SPEAKING_RATE = float(os.getenv("OKAPI_TTS_MMS_RATE", "1.12"))
+MMS_NOISE = float(os.getenv("OKAPI_TTS_MMS_NOISE", "0.55"))
+MMS_NOISE_DP = float(os.getenv("OKAPI_TTS_MMS_NOISE_DP", "0.55"))
 
 
 def speakable(text: str) -> str:
@@ -132,10 +135,47 @@ def national_text(text: str, lang: str) -> str:
     return " ".join(for_national_voice(text, is_french).split())
 
 
-def sentences(text: str) -> list[str]:
-    """Découpe en phrases : la voix ignore la ponctuation, on ajoute donc les pauses nous-mêmes."""
+def sentences(text: str, keep_punct: bool = False) -> list[str]:
+    """Découpe en phrases. `keep_punct=True` garde la ponctuation finale (., ?, !) pour les voix
+    Coqui VITS qui s'en servent pour l'intonation ; MMS l'ignore (keep_punct=False)."""
     parts = re.split(r"(?<=[.!?;:…])\s+|\n+", text)
+    if keep_punct:
+        return [p.strip(" ") for p in parts if re.search(r"\w", p)]
     return [p.strip(" .,!?;:…") for p in parts if re.search(r"\w", p)]
+
+
+def _trim_silence(wav, rate: int, thresh_db: float = -40.0, pad_ms: int = 35):
+    """Rogne les longs silences internes de début/fin produits par VITS."""
+    import numpy as np
+    if wav.size == 0:
+        return wav
+    peak = float(np.max(np.abs(wav)))
+    if peak < 1e-5:
+        return wav
+    idx = np.flatnonzero(np.abs(wav) > peak * (10.0 ** (thresh_db / 20.0)))
+    if idx.size == 0:
+        return wav
+    pad = int(rate * pad_ms / 1000.0)
+    out = wav[max(0, int(idx[0]) - pad):min(wav.size, int(idx[-1]) + pad)].copy()
+    fade = min(int(rate * 0.008), out.size // 4)
+    if fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        out[:fade] *= ramp
+        out[-fade:] *= ramp[::-1]
+    return out
+
+
+def _normalize_audio(wav, target_rms: float = 0.11, max_peak: float = 0.88, max_gain: float = 6.0):
+    """Normalise doucement le volume sonore (utile notamment pour MMS lingala)."""
+    import numpy as np
+    if wav.size == 0:
+        return wav
+    rms = float(np.sqrt(np.mean(wav * wav)))
+    peak = float(np.max(np.abs(wav)))
+    if rms < 1e-4 or peak < 1e-4:
+        return wav
+    gain = min(target_rms / rms, max_peak / peak, max_gain)
+    return (wav * gain).astype(np.float32)
 
 
 class Synthesizer:
@@ -232,8 +272,11 @@ class Synthesizer:
             device = preferred_device(os.getenv("OKAPI_TTS_DEVICE", "auto"))   # cpu pendant un entraînement
             tok = AutoTokenizer.from_pretrained(VOICES[lang])
             model = VitsModel.from_pretrained(VOICES[lang]).to(device).eval()  # ~150 Mo
+            model.config.speaking_rate = MMS_SPEAKING_RATE
+            model.config.noise_scale = MMS_NOISE
+            model.config.noise_scale_duration = MMS_NOISE_DP
             self._voices[lang] = (tok, model)
-            log.info("Voix %s chargée (%s, %s)", lang, VOICES[lang], device)
+            log.info("Voix %s chargée (%s, %s, rate=%.2f)", lang, VOICES[lang], device, MMS_SPEAKING_RATE)
         return self._voices[lang]
 
     def move(self, device: str) -> None:
@@ -316,7 +359,8 @@ class Synthesizer:
         path = self.path_for(text, lang, f"mmsr{version}")
         if path.exists():
             return path
-        parts = sentences(speakable_fr(text) if lang == "fr" else speakable(text))
+        # On garde la ponctuation (., ?, !) pour Coqui VITS distant (intonation) ; MMS la retire côté serveur
+        parts = sentences(speakable_fr(text) if lang == "fr" else speakable(text), keep_punct=True)
         if not voice or not parts:
             return None
         body = json.dumps({"sentences": parts, "lead": LEAD_S, "pause": PAUSE_S}).encode("utf-8")
@@ -379,14 +423,18 @@ class Synthesizer:
                         continue
                     with torch.inference_mode():
                         wav = model(**inputs).waveform[0].float().cpu().numpy()
+                    wav = _trim_silence(wav, rate)
+                    if not wav.size:
+                        continue
                     if pieces:
                         pieces.append(np.zeros(int(rate * PAUSE_S), dtype=np.float32))
                     pieces.append(wav)
                 if not pieces:
                     return None
+                spoken = _normalize_audio(np.concatenate(pieces))
                 # court silence au début : sans lui, le navigateur avale la première syllabe
-                wav = np.concatenate([np.zeros(int(rate * LEAD_S), dtype=np.float32), *pieces,
-                                      np.zeros(int(rate * 0.08), dtype=np.float32)])
+                wav = np.concatenate([np.zeros(int(rate * LEAD_S), dtype=np.float32), spoken,
+                                      np.zeros(int(rate * 0.05), dtype=np.float32)])
                 pcm = (wav.clip(-1, 1) * 32767).astype("<i2").tobytes()
                 TTS_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(".tmp")

@@ -20,14 +20,16 @@ API (protégée par l'en-tête X-Okapi-Token si le secret OKAPI_ASR_TOKEN est d�
 OkapiAI décode l'audio du navigateur lui-même (ffmpeg) et envoie du PCM brut : le Space
 n'a pas besoin de ffmpeg et chaque requête reste légère (32 Ko par seconde de parole).
 """
+import io
 import logging
 import os
+import re
 import threading
+import unicodedata
+import wave
 
 import numpy as np
 import torch
-import io
-import wave
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import Response
@@ -47,6 +49,15 @@ TOKEN = os.getenv("OKAPI_ASR_TOKEN", "")
 TTS_VOICES = {"ln": "khof312/mms-tts-lin", "sw": "facebook/mms-tts-swh", "fr": "facebook/mms-tts-fra"}
 MAX_SENTENCES = 40
 LN_COQUI = os.getenv("OKAPI_TTS_LN_COQUI", "multilingual-tts/VITS-OpenBible-Lingala")
+LN_SPEAKER = os.getenv("OKAPI_TTS_LN_SPEAKER", "").strip()
+# VITS OpenBible lit par défaut à rythme biblique (lent) : length_scale < 1 accélère sans changer la voix,
+# noise_scale / noise_scale_dp lissent la prosodie pour éviter l'effet robotique/hésitant.
+LN_LENGTH = float(os.getenv("OKAPI_TTS_LN_LENGTH", "0.85"))
+LN_NOISE = float(os.getenv("OKAPI_TTS_LN_NOISE", "0.55"))
+LN_NOISE_DP = float(os.getenv("OKAPI_TTS_LN_NOISE_DP", "0.45"))
+MMS_SPEAKING_RATE = float(os.getenv("OKAPI_TTS_MMS_RATE", "1.12"))
+MMS_NOISE = float(os.getenv("OKAPI_TTS_MMS_NOISE", "0.55"))
+MMS_NOISE_DP = float(os.getenv("OKAPI_TTS_MMS_NOISE_DP", "0.55"))
 LN_TEST = "mbote na yo, ozali malamu? nazali kosolola na yo na lingala lelo."
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # GPU sur Kaggle, processeur sur un Space
@@ -57,11 +68,95 @@ _lock = threading.Lock()
 _mms: dict = {}
 _lua: dict = {}
 _tts: dict = {}
-_coqui: dict = {}   # {"synth", "speaker", "rate"} : voix lingala Coqui
+_coqui: dict = {}   # {"synth", "speaker", "speakers", "rate"} : voix lingala Coqui
+_ready = False      # vrai une fois ASR + TTS complètement chargés
+
+_LN_NUM = {
+    "units": ["", "moko", "mibale", "misato", "minei", "mitano", "motoba", "nsambo", "mwambe", "libwa"],
+    "ten": "zomi", "tens": "ntuku", "hundred": "nkama", "thousand": "nkoto", "and": "na", "zero": "zero",
+}
+
+
+def _say_ln_number(n: int) -> str:
+    if n == 0:
+        return _LN_NUM["zero"]
+    parts = []
+    for size, name in ((1000, _LN_NUM["thousand"]), (100, _LN_NUM["hundred"])):
+        q, n = divmod(n, size)
+        if q:
+            parts.append(f"{name} {_say_ln_number(q)}" if q > 1 else name)
+    q, n = divmod(n, 10)
+    if q:
+        parts.append(_LN_NUM["ten"] if q == 1 else f"{_LN_NUM['tens']} {_LN_NUM['units'][q]}")
+    if n:
+        parts.append(_LN_NUM["units"][n])
+    return f" {_LN_NUM['and']} ".join(parts)
+
+
+def _prepare_coqui_ln(text: str) -> str:
+    """Prépare le texte pour VITS-OpenBible-Lingala : minuscules a-z, nombres en lingala,
+    x->ks, q->k, tout en GARDANT la ponctuation (. , ? !) pour une intonation naturelle."""
+    t = (text.replace("ɛ", "e").replace("Ɛ", "e").replace("ε", "e").replace("Ε", "e")
+         .replace("ɔ", "o").replace("Ɔ", "o").replace("’", "'").replace("…", "."))
+    t = "".join(c for c in unicodedata.normalize("NFD", t) if unicodedata.category(c) != "Mn")
+    t = t.lower()
+    # « 3 000 », « 3.000 », « 3,000 » : un seul nombre (les groupes de 3 chiffres sont recollés)
+    t = re.sub(r"(?<=\d)[ \u00a0\u202f.,](?=\d{3}(?!\d))", "", t)
+    # jusqu'à 999 999 : en lingala ; au-delà (téléphone, code…) : chiffre par chiffre
+    t = re.sub(r"\d+", lambda m: f" {_say_ln_number(int(m.group(0)))} " if len(m.group(0)) <= 6
+               else " " + " ".join(_say_ln_number(int(d)) for d in m.group(0)) + " ", t)
+    t = t.replace("x", "ks").replace("q", "k")
+    t = re.sub(r"[^a-z' ,.?!-]", " ", t)
+    t = re.sub(r"\s+([,.?!])", r"\1", " ".join(t.split())).strip()
+    if t and not re.search(r"[.?!]$", t):
+        t += "."
+    return t
+
+
+def _prepare_mms(text: str, voice: str) -> str:
+    """Nettoie une phrase pour MMS-TTS (retire la ponctuation finale non vocalisée par MMS)."""
+    t = text.strip(" .,!?;:…")
+    return t if voice == "fr" else t.lower()
+
+
+def _trim_silence(wav: np.ndarray, rate: int, thresh_db: float = -40.0, pad_ms: int = 35) -> np.ndarray:
+    """Rogne les longs silences internes générés par VITS en début/fin de phrase (évite l'effet haché)."""
+    if wav.size == 0:
+        return wav
+    peak = float(np.max(np.abs(wav)))
+    if peak < 1e-5:
+        return wav
+    thresh = peak * (10.0 ** (thresh_db / 20.0))
+    idx = np.flatnonzero(np.abs(wav) > thresh)
+    if idx.size == 0:
+        return wav
+    pad = int(rate * pad_ms / 1000.0)
+    a = max(0, int(idx[0]) - pad)
+    b = min(wav.size, int(idx[-1]) + pad)
+    out = wav[a:b].copy()
+    fade = min(int(rate * 0.008), out.size // 4)
+    if fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        out[:fade] *= ramp
+        out[-fade:] *= ramp[::-1]
+    return out
+
+
+def _normalize_audio(wav: np.ndarray, target_rms: float = 0.11, max_peak: float = 0.88, max_gain: float = 6.0) -> np.ndarray:
+    """Normalise doucement le volume sonore (évite le murmure MMS et les écarts entre phrases)."""
+    if wav.size == 0:
+        return wav
+    rms = float(np.sqrt(np.mean(wav * wav)))
+    peak = float(np.max(np.abs(wav)))
+    if rms < 1e-4 or peak < 1e-4:
+        return wav
+    gain = min(target_rms / rms, max_peak / peak, max_gain)
+    return (wav * gain).astype(np.float32)
 
 
 def _load() -> None:
     """Charge les modèles une seule fois (au démarrage, en arrière-plan)."""
+    global _ready
     with _lock:
         if not _mms:
             proc = AutoProcessor.from_pretrained(MMS_MODEL, target_lang="lin")
@@ -81,10 +176,16 @@ def _load() -> None:
             if voice in _tts or (voice == "ln" and _coqui):
                 continue
             try:  # ~150 Mo par voix ; en float32 (VITS est instable en float16)
-                _tts[voice] = (AutoTokenizer.from_pretrained(repo), VitsModel.from_pretrained(repo).to(DEVICE).eval())
-                log.info("Voix %s chargée (%s)", voice, repo)
+                tok = AutoTokenizer.from_pretrained(repo)
+                m = VitsModel.from_pretrained(repo).to(DEVICE).eval()
+                m.config.speaking_rate = MMS_SPEAKING_RATE
+                m.config.noise_scale = MMS_NOISE
+                m.config.noise_scale_duration = MMS_NOISE_DP
+                _tts[voice] = (tok, m)
+                log.info("Voix %s chargée (%s, rate=%.2f)", voice, repo, MMS_SPEAKING_RATE)
             except Exception as exc:
                 log.warning("Voix %s indisponible : %s", voice, exc)
+        _ready = True
 
 
 def _to16k(wav: np.ndarray, rate: int) -> np.ndarray:
@@ -95,7 +196,7 @@ def _to16k(wav: np.ndarray, rate: int) -> np.ndarray:
 
 
 def _load_coqui() -> None:
-    """Voix lingala Coqui ; choisit le locuteur le mieux compris par la reconnaissance lingala (MMS)."""
+    """Voix lingala Coqui ; règle vitesse/prosodie puis choisit le locuteur (ou OKAPI_TTS_LN_SPEAKER)."""
     try:
         import difflib
         from huggingface_hub import hf_hub_download
@@ -107,18 +208,31 @@ def _load_coqui() -> None:
                             tts_speakers_file=files["speakers"], use_cuda=DEVICE == "cuda")
         if synth.tts_model.speaker_manager is None:
             synth.tts_model.speaker_manager = SpeakerManager(speaker_id_file_path=files["speakers"])
+        # Réglage vitesse & prosodie avant l'évaluation des locuteurs
+        m = synth.tts_model
+        m.length_scale = LN_LENGTH
+        m.inference_noise_scale = LN_NOISE
+        m.inference_noise_scale_dp = LN_NOISE_DP
         speakers = sorted(synth.tts_model.speaker_manager.speaker_names)
         rate = synth.output_sample_rate
-        best = (-1.0, speakers[0])
-        for spk in speakers:
-            wav = np.asarray(synth.tts(text=LN_TEST, speaker_name=spk, split_sentences=False), dtype=np.float32)
-            heard, _ = _mms_run(_to16k(wav, rate), "lin")
-            score = difflib.SequenceMatcher(None, LN_TEST.replace(",", "").replace("?", "").replace(".", ""),
-                                            heard.lower()).ratio()
-            log.info("Voix lingala %s : « %s » (ressemblance %.2f)", spk, heard, score)
-            best = max(best, (score, spk))
-        _coqui.update(synth=synth, speaker=best[1], rate=rate)
-        log.info("Voix lingala Coqui retenue : %s (ressemblance %.2f)", best[1], best[0])
+        if LN_SPEAKER and LN_SPEAKER in speakers:
+            chosen = LN_SPEAKER
+            log.info("Voix lingala Coqui forcée : %s (len=%.2f, noise=%.2f, dp=%.2f)",
+                     chosen, LN_LENGTH, LN_NOISE, LN_NOISE_DP)
+        else:
+            best = (-1.0, speakers[0])
+            for spk in speakers:
+                wav = np.asarray(synth.tts(text=LN_TEST, speaker_name=spk, split_sentences=False), dtype=np.float32)
+                dur = len(wav) / float(rate)
+                heard, _ = _mms_run(_to16k(wav, rate), "lin")
+                score = difflib.SequenceMatcher(None, LN_TEST.replace(",", "").replace("?", "").replace(".", ""),
+                                                heard.lower()).ratio()
+                log.info("Voix lingala %s (%.2fs) : « %s » (ressemblance %.2f)", spk, dur, heard, score)
+                best = max(best, (score, spk))
+            chosen = best[1]
+            log.info("Voix lingala Coqui retenue : %s (ressemblance %.2f, len=%.2f, noise=%.2f, dp=%.2f)",
+                     chosen, best[0], LN_LENGTH, LN_NOISE, LN_NOISE_DP)
+        _coqui.update(synth=synth, speaker=chosen, speakers=speakers, rate=rate)
     except Exception as exc:  # coqui-tts absent ou modèle illisible : voix MMS de secours
         log.warning("Voix lingala Coqui indisponible : %s", exc)
 
@@ -160,8 +274,18 @@ def _lua_run(audio: np.ndarray) -> tuple[str, float]:
 def health(x_okapi_token: str | None = Header(None)):
     _check(x_okapi_token)
     langs = list(MMS_LANGS) + (["lua"] if _lua or LUA_MODEL else [])
-    return {"langs": langs, "loaded": bool(_mms), "device": DEVICE, "tts": sorted(set(_tts) | ({"ln"} if _coqui else set())),
-            "ln_voice": f"{LN_COQUI} / {_coqui['speaker']}" if _coqui else TTS_VOICES["ln"]}
+    ln_voice = (
+        f"{LN_COQUI} / {_coqui['speaker']} (len={LN_LENGTH:.2f},n={LN_NOISE:.2f},dp={LN_NOISE_DP:.2f})"
+        if _coqui else f"{TTS_VOICES['ln']} (rate={MMS_SPEAKING_RATE:.2f})"
+    )
+    return {
+        "langs": langs,
+        "loaded": _ready,
+        "device": DEVICE,
+        "tts": sorted(set(_tts) | ({"ln"} if _coqui else set())),
+        "ln_voice": ln_voice,
+        **({"ln_speakers": _coqui["speakers"]} if _coqui else {}),
+    }
 
 
 @app.post("/transcribe")
@@ -194,7 +318,7 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
     sentences = [s for s in body.get("sentences", []) if isinstance(s, str) and s.strip()][:MAX_SENTENCES]
     if not sentences:
         raise HTTPException(400, "Aucune phrase à dire")
-    lead, pause = float(body.get("lead", 0.15)), float(body.get("pause", 0.35))
+    lead, pause = float(body.get("lead", 0.08)), float(body.get("pause", 0.22))
     _load()
     coqui = voice == "ln" and bool(_coqui)
     if not coqui and voice not in _tts:
@@ -204,15 +328,22 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
     with _lock:
         for s in sentences:
             if coqui:
-                wav = np.asarray(_coqui["synth"].tts(text=s[:400], speaker_name=_coqui["speaker"],
+                cleaned = _prepare_coqui_ln(s[:400])
+                if not cleaned or not re.search(r"[a-z]", cleaned):
+                    continue
+                wav = np.asarray(_coqui["synth"].tts(text=cleaned, speaker_name=_coqui["speaker"],
                                                      split_sentences=False), dtype=np.float32)
             else:
+                cleaned = _prepare_mms(s[:400], voice)
+                if not cleaned:
+                    continue
                 tok, model = _tts[voice]
-                inputs = tok(s[:400], return_tensors="pt").to(DEVICE)
+                inputs = tok(cleaned, return_tensors="pt").to(DEVICE)
                 if inputs["input_ids"].shape[-1] <= 1:
                     continue
                 with torch.inference_mode():
                     wav = model(**inputs).waveform[0].float().cpu().numpy()
+            wav = _trim_silence(wav, rate)
             if not wav.size:
                 continue
             if pieces:
@@ -220,9 +351,10 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
             pieces.append(wav)
     if not pieces:
         raise HTTPException(400, "Rien de prononçable")
+    spoken = _normalize_audio(np.concatenate(pieces))
     # court silence au début : sans lui, le navigateur avale la première syllabe
-    audio = np.concatenate([np.zeros(int(rate * lead), dtype=np.float32), *pieces,
-                            np.zeros(int(rate * 0.08), dtype=np.float32)])
+    audio = np.concatenate([np.zeros(int(rate * lead), dtype=np.float32), spoken,
+                            np.zeros(int(rate * 0.05), dtype=np.float32)])
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)

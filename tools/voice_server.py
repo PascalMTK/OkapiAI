@@ -33,9 +33,9 @@ def device() -> str:
     return "cuda" if torch.cuda.is_available() and not training_active() else "cpu"
 
 MAX_CHARS = 600
-NOISE, NOISE_DP = 0.4, 0.3   # modifiables : --noise / --noise-dp
-LENGTH = 1.0                 # --length : > 1 = diction plus lente (Florent 1,1 : 9,7 % -> 9,0 % de lettres mal lues)
-LEAD_S, TAIL_S = 0.15, 0.08  # silence ajouté avant / après chaque son
+NOISE, NOISE_DP = 0.55, 0.45  # modifiables : --noise / --noise-dp (prosodie fluide sans effet robot)
+LENGTH = 0.88                 # --length : < 1 = diction plus vive et naturelle (défaut OpenBible 1.0 est lent)
+LEAD_S, TAIL_S = 0.08, 0.05   # court silence ajouté avant / après chaque son
 CACHE_MAX = 400              # phrases gardées en mémoire
 FR_VOICE = "facebook/mms-tts-fra"                                       # prononce le français
 VC_MODEL = "voice_conversion_models/multilingual/multi-dataset/openvoice_v2"  # lui donne notre timbre
@@ -217,6 +217,13 @@ class Voice:
                 return self.cache[cache_key]
             audio = np.asarray(self.synth.tts(prepared, split_sentences=True), dtype=np.float32)
             rate = self.synth.output_sample_rate
+        # Rogne les silences internes VITS en début/fin + normalise doucement le volume
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if peak > 1e-5:
+            idx = np.flatnonzero(np.abs(audio) > peak * 0.01)
+            if idx.size:
+                pad = int(rate * 0.035)
+                audio = audio[max(0, int(idx[0]) - pad):min(audio.size, int(idx[-1]) + pad)]
         # Court silence au début : le navigateur avale souvent les premières millisecondes d'un son,
         # et avec elles la première syllabe (« mbote » entendu « bote »)
         audio = np.concatenate([np.zeros(int(rate * LEAD_S), np.float32), audio,

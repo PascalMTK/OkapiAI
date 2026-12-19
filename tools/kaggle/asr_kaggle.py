@@ -51,8 +51,12 @@ time.sleep(2)
 
 # 1. Serveur et dépendances (torch et transformers sont déjà présents sur Kaggle)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "fastapi", "uvicorn"], check=True)
-# Voix lingala (Coqui TTS) : en cas d'échec, le serveur garde la voix MMS de secours
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"], check=False)
+# Voix lingala (Coqui TTS) : en cas d'échec, le serveur garde la voix MMS de secours (mais on affiche l'erreur)
+coqui_res = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"], check=False)
+if coqui_res.returncode == 0:
+    print("coqui-tts installé (voix lingala OpenBible activée).", flush=True)
+else:
+    print(f"Attention : installation de coqui-tts échouée (code {coqui_res.returncode}) -> voix MMS de secours.", flush=True)
 urllib.request.urlretrieve(APP_URL, "app.py")
 urllib.request.urlretrieve(CLOUDFLARED, "cloudflared")
 os.chmod("cloudflared", 0o755)
@@ -80,15 +84,18 @@ def get(url: str, timeout: int = 10) -> str:
         return res.read().decode("utf-8")
 
 
-# Attendre que les modèles soient chargés (premier lancement : téléchargement de ~5 Go)
+# Attendre que TOUS les modèles (ASR + voix Coqui/MMS) soient chargés
+health_info = {}
 for _ in range(240):
     try:
-        if json.loads(get(f"http://127.0.0.1:{PORT}/health")).get("loaded"):
+        health_info = json.loads(get(f"http://127.0.0.1:{PORT}/health"))
+        if health_info.get("loaded"):
             break
     except Exception:
         pass
     time.sleep(5)
-print("Modèles :", get(f"http://127.0.0.1:{PORT}/health"), flush=True)
+print("Modèles :", json.dumps(health_info, ensure_ascii=False), flush=True)
+print("Voix lingala active :", health_info.get("ln_voice"), flush=True)
 
 
 def announce() -> None:

@@ -286,12 +286,12 @@ function ttsChunks(shown, url) {
   const params = new URLSearchParams(url.slice("/api/tts?".length));   // lang, voice… (le texte change)
   // le texte de l'URL garde les balises <fr>…</fr> (mots français dits par la même voix)
   const text = params.get("text") || shown || "";
-  if (text.length < 90) return [url];
+  if (text.length < 180) return [url];
   const parts = text.match(/[^.!?…]+[.!?…]+["»”)]*\s*|[^.!?…]+$/g) || [text];
   const chunks = [];
   for (const p of parts.map((s) => s.trim()).filter(Boolean)) {
-    // phrases très courtes (« Ee ! ») regroupées avec la suivante : moins de coupures
-    if (chunks.length && chunks[chunks.length - 1].length < 25) chunks[chunks.length - 1] += " " + p;
+    // phrases courtes regroupées avec la suivante : évite les coupures hachées entre morceaux
+    if (chunks.length && chunks[chunks.length - 1].length < 45) chunks[chunks.length - 1] += " " + p;
     else chunks.push(p);
   }
   return chunks.map((c) => { params.set("text", c.slice(0, 600)); return `/api/tts?${params}`; });
