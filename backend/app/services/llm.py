@@ -81,6 +81,17 @@ Exemples du ton attendu (en lingala ; garde le même ton dans toutes les langues
   reply_fr : « Je vous en prie. Si vous avez une autre question, je suis là. »
 Rappel : tu es un assistant, tu ne prétends jamais manger, dormir ni te déplacer, et dans « reply_fr » tu vouvoies TOUJOURS l'utilisateur (« vous », jamais « tu » ni « toi »)."""
 
+def style_examples(lang: str) -> str:
+    """Exemples du ton. Hors lingala, seulement leur version française : sinon l'IA recopie des phrases
+    lingala dans les autres langues (« Pema moke, ezali na ntina » en tshiluba)."""
+    if lang == "ln":
+        return STYLE_EXAMPLES
+    text = re.sub(r"\n  reply : .*", "", STYLE_EXAMPLES)
+    text = re.sub(r"- Utilisateur : .*\n  reply_fr : ", "- ", text)
+    return text.replace("(en lingala ; garde le même ton dans toutes les langues, sans recopier ces phrases)",
+                        "(sens en français ; garde ce ton, avec tes propres mots dans la langue de la conversation)")
+
+
 # Expressions courantes : sans elles, l'IA confond par ex. « okei wapi ? » (tu vas où ?) avec « tu es où ? »
 PHRASEBOOK = {
     "ln": """
@@ -181,7 +192,7 @@ def build_messages(lang: str, message: str, history: list[dict], examples: list[
     """(prompt système, messages user/assistant alternés) communs à toutes les IA."""
     lang_name = LANGUAGES[lang]
     system = SYSTEM_TEMPLATE.format(lang_details=LANG_DETAILS.get(lang, lang_name),
-                                    phrasebook=PHRASEBOOK.get(lang, "")) + STYLE_EXAMPLES + (VOICE_RULE if voice else "")
+                                    phrasebook=PHRASEBOOK.get(lang, "")) + style_examples(lang) + (VOICE_RULE if voice else "")
     messages: list[dict] = []
     for turn in history[-10:]:
         if not messages and turn["role"] != "user":
