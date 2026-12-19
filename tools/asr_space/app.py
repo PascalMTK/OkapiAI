@@ -21,6 +21,7 @@ OkapiAI décode l'audio du navigateur lui-même (ffmpeg) et envoie du PCM brut :
 n'a pas besoin de ffmpeg et chaque requête reste légère (32 Ko par seconde de parole).
 """
 import io
+import json
 import logging
 import os
 import re
@@ -203,18 +204,28 @@ def _load_coqui() -> None:
         from huggingface_hub import hf_hub_download
         from TTS.tts.utils.speakers import SpeakerManager
         from TTS.utils.synthesizer import Synthesizer
-        files = {k: hf_hub_download(LN_COQUI, f) for k, f in
-                 (("ckpt", "model_last.pth"), ("config", "config.json"), ("speakers", "speakers.pth"))}
+        files = {k: hf_hub_download(LN_COQUI, f) for k, f in (("ckpt", "model_last.pth"), ("config", "config.json"))}
+        with open(files["config"], encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        args = cfg.get("model_args") or {}
+        # OpenBible déclare 2 locuteurs (speakers.pth), mais le modèle a été entraîné SANS plongement de
+        # locuteur (use_speaker_embedding=false) : c'est en fait une voix unique. Lui passer speakers.pth
+        # le fait passer pour multi-locuteur et Coqui exige alors un nom qu'il ne sait pas utiliser.
+        multi = bool(args.get("use_speaker_embedding") or cfg.get("use_speaker_embedding"))
+        if multi:
+            files["speakers"] = hf_hub_download(LN_COQUI, "speakers.pth")
         synth = Synthesizer(tts_checkpoint=files["ckpt"], tts_config_path=files["config"],
-                            tts_speakers_file=files["speakers"], use_cuda=DEVICE == "cuda")
-        if synth.tts_model.speaker_manager is None:
+                            tts_speakers_file=files.get("speakers"), use_cuda=DEVICE == "cuda")
+        if multi and synth.tts_model.speaker_manager is None:
             synth.tts_model.speaker_manager = SpeakerManager(speaker_id_file_path=files["speakers"])
+        if not multi:
+            synth.tts_model.speaker_manager = None
         # Réglage vitesse & prosodie avant l'évaluation des locuteurs
         m = synth.tts_model
         m.length_scale = LN_LENGTH
         m.inference_noise_scale = LN_NOISE
         m.inference_noise_scale_dp = LN_NOISE_DP
-        speakers = sorted(synth.tts_model.speaker_manager.speaker_names)
+        speakers = sorted(synth.tts_model.speaker_manager.speaker_names) if multi else ["unique"]
         rate = synth.output_sample_rate
         if LN_SPEAKER and LN_SPEAKER in speakers:
             chosen = LN_SPEAKER
@@ -223,7 +234,8 @@ def _load_coqui() -> None:
         else:
             best = (-1.0, speakers[0])
             for spk in speakers:
-                wav = np.asarray(synth.tts(text=LN_TEST, speaker_name=spk, split_sentences=False), dtype=np.float32)
+                wav = np.asarray(synth.tts(text=LN_TEST, speaker_name=spk if multi else None,
+                                           split_sentences=False), dtype=np.float32)
                 dur = len(wav) / float(rate)
                 heard, _ = _mms_run(_to16k(wav, rate), "lin")
                 score = difflib.SequenceMatcher(None, LN_TEST.replace(",", "").replace("?", "").replace(".", ""),
@@ -233,7 +245,7 @@ def _load_coqui() -> None:
             chosen = best[1]
             log.info("Voix lingala Coqui retenue : %s (ressemblance %.2f, len=%.2f, noise=%.2f, dp=%.2f)",
                      chosen, best[0], LN_LENGTH, LN_NOISE, LN_NOISE_DP)
-        _coqui.update(synth=synth, speaker=chosen, speakers=speakers, rate=rate)
+        _coqui.update(synth=synth, speaker=chosen, speakers=speakers, rate=rate, multi=multi)
     except Exception as exc:  # coqui-tts absent ou modèle illisible : voix MMS de secours
         global _coqui_error
         import traceback
@@ -336,7 +348,7 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
                 cleaned = _prepare_coqui_ln(s[:400])
                 if not cleaned or not re.search(r"[a-z]", cleaned):
                     continue
-                wav = np.asarray(_coqui["synth"].tts(text=cleaned, speaker_name=_coqui["speaker"],
+                wav = np.asarray(_coqui["synth"].tts(text=cleaned, speaker_name=_coqui["speaker"] if _coqui["multi"] else None,
                                                      split_sentences=False), dtype=np.float32)
             else:
                 cleaned = _prepare_mms(s[:400], voice)
