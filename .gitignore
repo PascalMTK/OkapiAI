@@ -43,3 +43,4 @@ dataset/sources/tshiluba/pluriels.jsonl
 
 # kikongo : sources téléchargées et traductions en cours (tools/import_kikongo.py)
 dataset/sources/kikongo/brut/
+dataset/sources/smol/brut/
