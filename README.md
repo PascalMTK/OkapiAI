@@ -197,6 +197,14 @@ flowchart LR
     R1 & R2 & R3 --> F[✏️ Corriger → nouvelle contribution]
 ```
 
+### Lancer le site et les voix (Windows)
+
+Double-cliquez sur `Lancer OkapiAI.cmd` : il démarre les deux voix, puis le site, et ouvre http://127.0.0.1:8010. Ce qui tourne déjà est laissé en place.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\lancer_okapi.ps1 -Redemarrer   # après une mise à jour du code
+```
+
 ## ⚙️ Configuration
 
 Toutes les options se règlent par variables d'environnement (ou dans `backend/.env`).
