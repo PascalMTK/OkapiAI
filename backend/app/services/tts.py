@@ -57,7 +57,7 @@ ENABLED = os.getenv("OKAPI_TTS", "on") != "off"
 TTS_DIR = AUDIO_DIR / "tts"
 MAX_CHARS = 600
 CACHE_VERSION = "v5"  # à changer quand la préparation du texte ou les réglages de voix changent
-PAUSE_S = 0.22        # silence naturel entre deux phrases (après rognage des silences internes VITS)
+PAUSE_S = 0.3         # silence naturel entre deux phrases (respiration d'un locuteur)
 LEAD_S = 0.08         # court silence avant le son (évite que le navigateur avale la 1re syllabe)
 MMS_SPEAKING_RATE = float(os.getenv("OKAPI_TTS_MMS_RATE", "1.12"))
 MMS_NOISE = float(os.getenv("OKAPI_TTS_MMS_NOISE", "0.55"))

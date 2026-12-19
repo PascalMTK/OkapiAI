@@ -51,11 +51,13 @@ TTS_VOICES = {"ln": "khof312/mms-tts-lin", "sw": "facebook/mms-tts-swh", "fr": "
 MAX_SENTENCES = 40
 LN_COQUI = os.getenv("OKAPI_TTS_LN_COQUI", "multilingual-tts/VITS-OpenBible-Lingala")
 LN_SPEAKER = os.getenv("OKAPI_TTS_LN_SPEAKER", "").strip()
-# VITS OpenBible lit par défaut à rythme biblique (lent) : length_scale < 1 accélère sans changer la voix,
-# noise_scale / noise_scale_dp lissent la prosodie pour éviter l'effet robotique/hésitant.
-LN_LENGTH = float(os.getenv("OKAPI_TTS_LN_LENGTH", "0.85"))
-LN_NOISE = float(os.getenv("OKAPI_TTS_LN_NOISE", "0.55"))
-LN_NOISE_DP = float(os.getenv("OKAPI_TTS_LN_NOISE_DP", "0.45"))
+# Réglages appris par le modèle (config.json d'OpenBible) : débit 1.0, bruit 0.667, rythme 1.0.
+# Les baisser aplatit le rythme et l'intonation (accent moins lingala, phrases hachées) :
+# on garde donc ceux du modèle par défaut. Une requête peut les changer pour comparer à l'oreille.
+LN_LENGTH = float(os.getenv("OKAPI_TTS_LN_LENGTH", "1.0"))
+LN_NOISE = float(os.getenv("OKAPI_TTS_LN_NOISE", "0.667"))
+LN_NOISE_DP = float(os.getenv("OKAPI_TTS_LN_NOISE_DP", "1.0"))
+_LN_LIMITS = {"length": (0.7, 1.4), "noise": (0.0, 1.2), "noise_dp": (0.0, 1.5)}
 MMS_SPEAKING_RATE = float(os.getenv("OKAPI_TTS_MMS_RATE", "1.12"))
 MMS_NOISE = float(os.getenv("OKAPI_TTS_MMS_NOISE", "0.55"))
 MMS_NOISE_DP = float(os.getenv("OKAPI_TTS_MMS_NOISE_DP", "0.55"))
@@ -335,7 +337,12 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
     sentences = [s for s in body.get("sentences", []) if isinstance(s, str) and s.strip()][:MAX_SENTENCES]
     if not sentences:
         raise HTTPException(400, "Aucune phrase à dire")
-    lead, pause = float(body.get("lead", 0.08)), float(body.get("pause", 0.22))
+    lead, pause = float(body.get("lead", 0.08)), float(body.get("pause", 0.3))
+    # réglages ponctuels de la voix lingala (comparaison à l'oreille), bornés
+    tune = {}
+    for key, (lo, hi) in _LN_LIMITS.items():
+        if isinstance(body.get(key), (int, float)):
+            tune[key] = min(hi, max(lo, float(body[key])))
     _load()
     coqui = voice == "ln" and bool(_coqui)
     if not coqui and voice not in _tts:
@@ -343,6 +350,13 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
     rate = _coqui["rate"] if coqui else _tts[voice][1].config.sampling_rate
     pieces = []
     with _lock:
+      m = _coqui["synth"].tts_model if coqui else None
+      saved = (m.length_scale, m.inference_noise_scale, m.inference_noise_scale_dp) if m is not None else None
+      try:
+        if m is not None:
+            m.length_scale = tune.get("length", saved[0])
+            m.inference_noise_scale = tune.get("noise", saved[1])
+            m.inference_noise_scale_dp = tune.get("noise_dp", saved[2])
         for s in sentences:
             if coqui:
                 cleaned = _prepare_coqui_ln(s[:400])
@@ -360,12 +374,16 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
                     continue
                 with torch.inference_mode():
                     wav = model(**inputs).waveform[0].float().cpu().numpy()
-            wav = _trim_silence(wav, rate)
+            # Coqui : rognage doux (les voyelles finales du lingala sont faibles, un seuil serré les coupe)
+            wav = _trim_silence(wav, rate, -55.0, 120) if coqui else _trim_silence(wav, rate)
             if not wav.size:
                 continue
             if pieces:
                 pieces.append(np.zeros(int(rate * pause), dtype=np.float32))
             pieces.append(wav)
+      finally:
+        if saved is not None:
+            m.length_scale, m.inference_noise_scale, m.inference_noise_scale_dp = saved
     if not pieces:
         raise HTTPException(400, "Rien de prononçable")
     spoken = _normalize_audio(np.concatenate(pieces))
