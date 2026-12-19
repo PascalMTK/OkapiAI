@@ -33,7 +33,7 @@ COOLDOWN = float(os.getenv("OKAPI_LLM_COOLDOWN", "60"))
 LANG_DETAILS = {
     "ln": "lingala (tel que parlé à Kinshasa et dans l'ouest de la RDC)",
     "sw": "swahili (de préférence le swahili du Congo / kingwana, tel que parlé dans l'est de la RDC)",
-    "kg": "kikongo (tel que parlé en RDC ; kikongo ya leta si l'utilisateur l'emploie)",
+    "kg": "kikongo ya leta (kituba), le kikongo véhiculaire parlé en RDC",
     "lua": "tshiluba / ciluba (luba-kasaï, tel que parlé au Kasaï en RDC)",
 }
 
@@ -117,10 +117,26 @@ Expressions courantes du swahili du Congo (kingwana) :
     "kg": """
 
 Expressions courantes du kikongo ya leta (kituba) :
-- mbote = bonjour ; nge ke mbote ? = tu vas bien ? ; mono ke mbote = je vais bien ; matondo = merci
-- ee = oui ; ve = non ; kwenda mbote = au revoir (va bien) ; kubikala mbote = reste bien
-- nkumbu na nge nani ? = comment t'appelles-tu ? ; nkumbu na mono … = je m'appelle …
-- mono ke na nzala = j'ai faim ; nzo = maison ; zandu = marché ; maza = eau ; madia = nourriture""",
+- mbote = bonjour ; ebwe ? = comment vas-tu ? ; mono kele mbote = je vais bien ; ebuna nge ? = et toi ?
+- matondo / mersi mingi = merci (beaucoup) ; ee = oui ; ve = non ; pardo / lolula = pardon
+- kwenda mbote = au revoir (à celui qui part) ; bikala mbote = au revoir (à celui qui reste) ; beto ta monana = à bientôt ; beto ta monana mbasi = à demain
+- zina na nge nani ? = comment t'appelles-tu ? ; zina na mono … = je m'appelle …
+- nge ke sala nki ? = que fais-tu ? ; nge me katuka na wapi ? = d'où viens-tu ? ; nge ke zingaka na wapi ? = où habites-tu ?
+- mono me zaba ve = je ne sais pas ; mono ke bakisa ve = je ne comprends pas
+Grammaire sûre :
+- pronoms : mono (je), nge (tu), yandi (il, elle), beto (nous), beno (vous), bo (ils, elles) ; le verbe ne change pas avec la personne
+- présent et action en cours : ke + verbe (mono ke kwenda, bo ke sala) ; être : kele (yandi kele kitoko) ; avoir : kele ti (mono kele ti nzala = j'ai faim)
+- passé accompli : me + verbe (yandi me kwenda = il est parti) ; passé : -aka (bo salaka, yandi vandaka) ; habitude : ke + verbe en -aka (mono ke salaka)
+- futur : ta + verbe (beto ta monana) ; pouvoir : lenda (mono lenda sala) ; devoir : fwete (nge fwete kwenda) ; vouloir : zola (mono ke zola kudia)
+- négation : « ve » à la fin (mono ke zola ve) ; infinitif : ku- / kw- (kusala, kudia, kwenda, kwisa)
+- possession : na mono, na nge, na yandi, na beto (nzo na mono = ma maison) ; lien : ya (mwana ya Petelo, kisalu ya mbote)
+- pluriels : muntu / bantu, mwana / bana, kima / bima, kisalu / bisalu, dinkondo / mankondo, sinon ba- (bamama)
+- liaisons : mpi (et, aussi), kansi (mais), sambu (parce que), kana (si), ntangu (quand), to (ou)
+- questions : nani (qui), nki / inki (quoi), wapi (où), ikwa (combien), nki mutindu (comment), sambu na nki (pourquoi)
+- temps : bubu yai (aujourd'hui), mbasi (demain), mazono (hier), ntangu yai (maintenant)
+- vie courante : nzo (maison), zandu (marché), madia (nourriture), masa (eau), mbongo (argent), kisalu (travail), munganga (médecin), lopitalo (hôpital), nzo-nkanda (école)
+Écris toujours mono, beto, beno, bo (jamais mu, betu, benu, bau). N'utilise aucun mot lingala (pas de « nazali », « mpe »,
+« malamu », « mosala »). L'utilisateur peut écrire les formes orales (mu ke, betu, maza) : comprends-les.""",
     "lua": """
 
 Expressions courantes du tshiluba (ciluba du Kasaï) :
@@ -155,6 +171,12 @@ Conversation orale en direct (comme un appel) :
 - Donne une vraie réponse, courtoise et précise, sans familiarités, sans leçon ni explication de mots.
 - Quand c'est utile, termine par UNE question simple et pertinente sur le sujet.
 - Si le message est incompréhensible ou coupé, demande poliment de répéter, dans la langue."""
+
+# Kikongo : écouté par un modèle lingala, la transcription contient des lettres fausses
+HEARD_NOTE = """
+
+(Message dicté, transcription automatique approximative : des mots peuvent être mal coupés ou mal écrits. Retrouve la
+phrase en kikongo ya leta la plus probable d'après les sons ; si elle reste incompréhensible, demande de répéter.)"""
 
 TRANSLATE_TEMPLATE = """Tu es un traducteur expert du français vers le {lang_details}.
 Traduis fidèlement la phrase de l'utilisateur, comme un locuteur natif la dirait dans la vie de tous les jours.
@@ -206,7 +228,7 @@ def build_messages(lang: str, message: str, history: list[dict], examples: list[
     ex_lines = "\n".join(f"- {e['texte']}  =  {e['sens']}" for e in examples) or "(aucun pour l'instant)"
     messages.append({"role": "user", "content": (
         f"<exemples_valides langue=\"{lang_name}\">\n{ex_lines}\n</exemples_valides>\n\n"
-        f"<message_utilisateur>\n{message}\n</message_utilisateur>")})
+        f"<message_utilisateur>\n{message}\n</message_utilisateur>" + (HEARD_NOTE if voice and lang == "kg" else ""))})
     return system, messages
 
 

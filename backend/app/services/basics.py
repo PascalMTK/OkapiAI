@@ -72,6 +72,21 @@ BASICS: dict[str, list[tuple[list[str], str, str]]] = {
         (["asante", "asante sana", "merci"], "Karibu !", "Je vous en prie."),
         (["kwa heri", "tutaonana", "au revoir"], "Kwa heri ! Tutaonana.", "Au revoir. À bientôt."),
     ],
+    # Kikongo ya leta : formes du lexique GATITOS et du cours FSI (tools/import_kikongo.py)
+    "kg": [
+        (["mbote", "mbote na nge", "mbote na beno", "bonjour", "salut"],
+         "Mbote ! Ebwe ?", "Bonjour ! Comment allez-vous ?"),
+        (["ebwe", "ebwe nge", "nge kele mbote", "nge ke mbote", "nge kele nki mutindu"],
+         "Mono kele mbote, matondo. Ebuna nge ?", "Je vais bien, merci. Et vous ?"),
+        (["mono kele mbote", "mono ke mbote", "mu ke mbote", "mbote mingi"],
+         "Yo kele mbote. Nge ke zola kutubila nki bubu yai ?", "C'est bien. De quoi souhaitez-vous parler aujourd'hui ?"),
+        (["zina na nge nani", "nkumbu na nge nani", "nkumbu ya nge nani", "nge kele nani"],
+         "Zina na mono OkapiAI. Ebuna nge, zina na nge nani ?", "Je m'appelle OkapiAI. Et vous, comment vous appelez-vous ?"),
+        (["matondo", "matondo mingi", "mersi", "mersi mingi", "melesi mingi", "merci"], "Mambu ve !", "Je vous en prie."),
+        (["kwenda mbote", "bikala mbote", "beto ta monana", "au revoir"],
+         "Kwenda mbote ! Beto ta monana.", "Au revoir. À bientôt."),
+        (["mono ke bakisa ve", "mu ke bakisa ve"], "Mambu ve. Beto tuba malembe.", "Aucun souci. Parlons lentement."),
+    ],
     # Tshiluba (ciluba du Kasaï). Formes courantes, à faire relire par des locuteurs natifs :
     # le bouton « Corriger » de l'interface permet d'en proposer de meilleures.
     "lua": [
