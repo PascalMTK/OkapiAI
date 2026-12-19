@@ -96,6 +96,9 @@ for _ in range(240):
     time.sleep(5)
 print("Modèles :", json.dumps(health_info, ensure_ascii=False), flush=True)
 print("Voix lingala active :", health_info.get("ln_voice"), flush=True)
+if health_info.get("ln_error"):
+    print("Voix lingala OpenBible en échec :", health_info["ln_error"], flush=True)
+    print("(détails complets : !grep -n -A15 Coqui server.log)", flush=True)
 
 
 def announce() -> None:

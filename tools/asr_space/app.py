@@ -70,6 +70,7 @@ _lua: dict = {}
 _tts: dict = {}
 _coqui: dict = {}   # {"synth", "speaker", "speakers", "rate"} : voix lingala Coqui
 _ready = False      # vrai une fois ASR + TTS complètement chargés
+_coqui_error = ""   # raison de l'échec de la voix Coqui (affichée par /health)
 
 _LN_NUM = {
     "units": ["", "moko", "mibale", "misato", "minei", "mitano", "motoba", "nsambo", "mwambe", "libwa"],
@@ -234,7 +235,10 @@ def _load_coqui() -> None:
                      chosen, best[0], LN_LENGTH, LN_NOISE, LN_NOISE_DP)
         _coqui.update(synth=synth, speaker=chosen, speakers=speakers, rate=rate)
     except Exception as exc:  # coqui-tts absent ou modèle illisible : voix MMS de secours
-        log.warning("Voix lingala Coqui indisponible : %s", exc)
+        global _coqui_error
+        import traceback
+        _coqui_error = f"{type(exc).__name__}: {exc}"[:600]
+        log.warning("Voix lingala Coqui indisponible : %s\n%s", exc, traceback.format_exc())
 
 
 @app.on_event("startup")
@@ -285,6 +289,7 @@ def health(x_okapi_token: str | None = Header(None)):
         "tts": sorted(set(_tts) | ({"ln"} if _coqui else set())),
         "ln_voice": ln_voice,
         **({"ln_speakers": _coqui["speakers"]} if _coqui else {}),
+        **({"ln_error": _coqui_error} if _coqui_error and not _coqui else {}),
     }
 
 
