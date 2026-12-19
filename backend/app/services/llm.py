@@ -81,6 +81,17 @@ Exemples du ton attendu (en lingala ; garde le même ton dans toutes les langues
   reply_fr : « Je vous en prie. Si vous avez une autre question, je suis là. »
 Rappel : tu es un assistant, tu ne prétends jamais manger, dormir ni te déplacer, et dans « reply_fr » tu vouvoies TOUJOURS l'utilisateur (« vous », jamais « tu » ni « toi »)."""
 
+def style_examples(lang: str) -> str:
+    """Exemples du ton. Hors lingala, seulement leur version française : sinon l'IA recopie des phrases
+    lingala dans les autres langues (« Pema moke, ezali na ntina » en tshiluba)."""
+    if lang == "ln":
+        return STYLE_EXAMPLES
+    text = re.sub(r"\n  reply : .*", "", STYLE_EXAMPLES)
+    text = re.sub(r"- Utilisateur : .*\n  reply_fr : ", "- ", text)
+    return text.replace("(en lingala ; garde le même ton dans toutes les langues, sans recopier ces phrases)",
+                        "(sens en français ; garde ce ton, avec tes propres mots dans la langue de la conversation)")
+
+
 # Expressions courantes : sans elles, l'IA confond par ex. « okei wapi ? » (tu vas où ?) avec « tu es où ? »
 PHRASEBOOK = {
     "ln": """
@@ -181,7 +192,7 @@ def build_messages(lang: str, message: str, history: list[dict], examples: list[
     """(prompt système, messages user/assistant alternés) communs à toutes les IA."""
     lang_name = LANGUAGES[lang]
     system = SYSTEM_TEMPLATE.format(lang_details=LANG_DETAILS.get(lang, lang_name),
-                                    phrasebook=PHRASEBOOK.get(lang, "")) + STYLE_EXAMPLES + (VOICE_RULE if voice else "")
+                                    phrasebook=PHRASEBOOK.get(lang, "")) + style_examples(lang) + (VOICE_RULE if voice else "")
     messages: list[dict] = []
     for turn in history[-10:]:
         if not messages and turn["role"] != "user":
@@ -381,6 +392,20 @@ class LLMChain:
                   "« reply_fr », sa traduction française, en vouvoyant." + PHRASEBOOK.get(lang, ""))
         return self._run(system, [{"role": "user", "content": (
             f"<texte>\n{reply}\n</texte>\n\n<mots_a_remplacer>\n{listed}\n</mots_a_remplacer>")}])
+
+    def repair(self, lang: str, reply: str, french: str, unknown: list[str], hints: list[dict]) -> Optional[dict]:
+        """Réécrit une réponse dont des mots sont introuvables dans la langue (probablement inventés)."""
+        if not self.active():
+            return None
+        ex = "\n".join(f"- {h['texte']}  =  {h['sens']}" for h in hints) or "(aucun)"
+        system = (f"Tu relis un texte écrit en {LANG_DETAILS.get(lang, LANGUAGES[lang])}. Certains mots n'existent dans aucun "
+                  "dictionnaire ni corpus de la langue : remplace-les par des mots courants qui existent, de préférence ceux "
+                  "fournis, ou reformule plus simplement. Garde le sens donné en français et le reste du texte. N'invente aucun "
+                  "mot et n'emploie ni français ni autre langue. Dans « reply », écris le texte corrigé, sans balises ; dans "
+                  "« reply_fr », sa traduction française, en vouvoyant." + PHRASEBOOK.get(lang, ""))
+        return self._run(system, [{"role": "user", "content": (
+            f"<texte>\n{reply}\n</texte>\n\n<sens>\n{french}\n</sens>\n\n<mots_introuvables>\n{', '.join(unknown)}\n"
+            f"</mots_introuvables>\n\n<mots_utiles>\n{ex}\n</mots_utiles>")}])
 
     def _run(self, system: str, messages: list[dict]) -> Optional[dict]:
         providers = self.active()

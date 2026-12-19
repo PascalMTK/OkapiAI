@@ -26,6 +26,7 @@ _LINKS = {
 _ALLOWED = set("""papa kinshasa hotel universite aeroport zone excellence heure heures minute minutes message pharmacie
 ambassade ambassadeur invitation anglais cent mille centre machine patron internet ordinateur photo video""".split())
 _QUOTED = re.compile(r"«[^»]*»|\"[^\"]*\"|“[^”]*”")
+MIN_VOCABULARY = 2000     # mots connus nécessaires pour juger qu'un mot est inventé
 _TAG = re.compile(r"</?(?:fr|ln|sw|kg|lua)>", re.I)
 _WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 # l'utilisateur parle d'un mot français : le citer est alors normal
@@ -51,6 +52,7 @@ class Purity:
     def __init__(self):
         self._lock = threading.Lock()
         self._direct: dict[str, dict[str, str]] = {}     # langue -> {mot étranger: mot de la langue}
+        self._lua_forms: set[str] = set()
         self._national: dict[str, set[str]] = {}         # langue -> mots qui lui appartiennent
 
     def _load(self, lang: str) -> None:
@@ -149,6 +151,34 @@ class Purity:
                 if len(left) < len(found):
                     bare, found, french = text, left, new.get("reply_fr")
         return self.swap(bare, [f for f in found if f.direct]), french
+
+
+    def invented(self, lang: str, text: str, message: str = "") -> list[str]:
+        """Mots de `text` introuvables dans la langue (dictionnaires, corpus, formes conjuguées) : souvent
+        inventés par l'IA (« kurantsha » pour « kusumba »). Lingala et tshiluba seulement : il faut un
+        grand vocabulaire. Les mots de l'utilisateur, les citations et les noms propres sont ignorés."""
+        from .hearing import for_lang
+        from .vocab_lua import lua_key, vocab_lua
+        heard = for_lang(lang)
+        if heard is None:
+            return []
+        heard._load()
+        if len(heard._freq) < MIN_VOCABULARY:       # corpus absents (installation neuve) : on ne juge pas
+            return []
+        if lang == "lua" and not self._lua_forms:
+            self._lua_forms = {lua_key(w) for w in heard._freq}
+        said = set(key(message).split())
+        out = []
+        for m in _WORD.finditer(_QUOTED.sub(" ", _TAG.sub("", text))):
+            w, k = m.group(0), key(m.group(0))
+            if len(k) < 4 or w[0].isupper() or k in said or k in _ALLOWED or k in out:
+                continue
+            # « kukuambuluisha » : ku + ku (te) + ambuluisha, verbe connu avec un complément
+            verb = re.sub(r"^ku(?:ku|mu|ba|tu|nu|di|ci|bi)(?=\w{4})", "ku", lua_key(w))
+            known = (lua_key(w) in self._lua_forms or verb in self._lua_forms or vocab_lua.lemma(w)) if lang == "lua" else heard._known(k)
+            if not known:
+                out.append(k)
+        return out
 
 
 purity = Purity()
