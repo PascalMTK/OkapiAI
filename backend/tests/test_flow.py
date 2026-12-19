@@ -508,6 +508,7 @@ def test_no_language_mix():
     assert clean("ln", "Kende malamu na marché.") == "Kende malamu na zando."
     assert clean("ln", "Nakei na <fr>marché</fr>.") == "Nakei na zando."
     assert clean("lua", "Ndi nya ku marché.") == "Ndi nya ku tshisalu."
+    assert clean("lua", "Udi musue tshinyi lelo ?") == "Udi musue tshinyi lelu ?"
     assert clean("sw", "Ninaenda na voiture.") == "Ninaenda na gari."
     for same in ("« ndako » elingi koloba « maison ».", "Nazali na Kinshasa na mama na ngai.", "Benga ngai na telefone."):
         assert clean("ln", same) == same
