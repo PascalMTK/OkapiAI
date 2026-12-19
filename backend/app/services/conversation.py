@@ -30,6 +30,7 @@ from .frenchforms import candidates
 from .lexicon import COMMON_FR, key, lexicon
 from .llm import claude_chat
 from .parallels import lessons_ln
+from .purity import purity
 
 MAX_EXAMPLES = 25
 
@@ -120,7 +121,7 @@ def answer_phrase(db: Session, lang: str, phrase: str) -> dict:
         hints += lessons_ln.get().examples_for_ai(phrase, limit=6)
     ai = claude_chat.translate(lang, phrase, hints)
     if ai:
-        reply = ai["reply"].strip()
+        reply, _ = purity.clean(lang, "", ai["reply"].strip(), lambda r, w: claude_chat.rewrite(lang, r, w))
         out.update(reply=reply[:1].upper() + reply[1:], reply_fr=phrase[:1].upper() + phrase[1:], method="ia")
         return out
     if t.get("translation"):
@@ -432,5 +433,7 @@ def converse(db: Session, lang: str, message: str, history: list[dict], voice: b
         examples += vocab_lua.examples_for(message) + corpus_lua.examples_for_ai(message, k=4)
     ai = claude_chat.reply(lang, message, history, examples, voice=voice)
     if ai:
-        out.update(reply=ai["reply"], reply_fr=ai["reply_fr"], method="ia")
+        # pas de mélange : « na marché » -> « na zando »
+        reply, french = purity.clean(lang, message, ai["reply"], lambda r, w: claude_chat.rewrite(lang, r, w))
+        out.update(reply=reply, reply_fr=french or ai["reply_fr"], method="ia")
     return out
