@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connexion · OkapiAI</title>
+  <link rel="icon" type="image/png" href="/assets/logo-mark.png">
+  <style>
+    :root { --bg:#f6f7fb; --card:#fff; --line:#cfd6e4; --text:#0f172a; --soft:#52607a; --blue:#0057c2; --bad:#b4101f; }
+    .dark { --bg:#050a16; --card:#0f1a31; --line:#2d3e63; --text:#f1f5f9; --soft:#a3b1c9; --blue:#5aaeff; --bad:#ff8a96; color-scheme:dark; }
+    * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px 16px; background:var(--bg); color:var(--text); font:16px/1.5 Inter, system-ui, sans-serif; }
+    main { width:100%; max-width:400px; }
+    .brand { display:flex; align-items:center; gap:10px; margin-bottom:20px; color:inherit; text-decoration:none; font-weight:700; font-size:18px; }
+    .brand img { width:40px; height:40px; object-fit:contain; }
+    form { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px; }
+    h1 { font-size:24px; line-height:1.25; margin:0 0 18px; }
+    label { display:block; font-weight:600; font-size:14px; margin:0 0 14px; }
+    input[type=text], input[type=password] { display:block; width:100%; margin-top:6px; padding:11px 14px; min-height:46px; font:inherit; font-weight:400; font-size:16px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--text); }
+    label.show { display:flex; align-items:center; gap:8px; font-weight:400; cursor:pointer; }
+    label.show input { width:18px; height:18px; margin:0; }
+    button { width:100%; min-height:48px; font:inherit; font-weight:600; color:#fff; background:#0057c2; border:0; border-radius:10px; cursor:pointer; }
+    button:hover { background:#00479f; }
+    button:disabled { opacity:.6; cursor:wait; }
+    :focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+    a { color:var(--blue); }
+    .soft { color:var(--soft); font-size:14px; margin:0 0 14px; }
+    #msg { color:var(--bad); font-weight:600; font-size:14px; margin:0 0 14px; }
+    .other { text-align:center; margin:18px 0 0; }
+  </style>
+</head>
+<body>
+<main>
+  <a class="brand" href="/"><img src="/assets/logo-mark.png" alt="">OkapiAI</a>
+  <form id="form">
+    <h1 id="title">Se connecter</h1>
+    <label>Nom d'utilisateur
+      <input type="text" name="username" required minlength="3" maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
+    <label>Mot de passe
+      <input type="password" name="password" required minlength="6" maxlength="128" autocomplete="current-password"></label>
+    <label class="signup" hidden>Confirmer le mot de passe
+      <input type="password" name="confirm" maxlength="128" autocomplete="new-password"></label>
+    <label class="show"><input type="checkbox" id="show">Afficher le mot de passe</label>
+    <p class="soft signup" hidden>Au moins 6 caractères. Notez-le bien : sans adresse e-mail, il ne peut pas être récupéré.</p>
+    <p id="msg" role="alert" hidden></p>
+    <button id="send">Se connecter</button>
+  </form>
+  <p class="other"><span id="ask">Pas encore de compte ?</span> <a id="switch" href="/inscription">Créer un compte</a></p>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const signup = location.pathname.startsWith("/inscription");
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { localStorage.setItem(k, v); } };
+document.documentElement.classList.toggle("dark", store.get("okapi_theme") === "dark");
+
+// Page où revenir ensuite : seulement une page de ce site
+function nextPage() {
+  try {
+    const url = new URL(new URLSearchParams(location.search).get("suite") || "/", location.origin);
+    return url.origin === location.origin ? url.pathname + url.search : "/";
+  } catch { return "/"; }
+}
+$("#switch").href = (signup ? "/connexion" : "/inscription") + location.search;
+if (signup) {
+  document.title = "Créer un compte · OkapiAI";
+  $("#title").textContent = $("#send").textContent = "Créer mon compte";
+  $("#ask").textContent = "Déjà un compte ?";
+  $("#switch").textContent = "Se connecter";
+  document.querySelectorAll(".signup").forEach((e) => { e.hidden = false; });
+  $("[name=confirm]").required = true;
+  $("[name=password]").autocomplete = "new-password";
+}
+$("#show").onchange = (e) => ["password", "confirm"].forEach((n) => { $(`[name=${n}]`).type = e.target.checked ? "text" : "password"; });
+
+function fail(text) { $("#msg").textContent = text; $("#msg").hidden = !text; }
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target), username = f.get("username").trim(), password = f.get("password");
+  fail("");
+  if (username.length < 3) return fail("Le nom d'utilisateur doit avoir au moins 3 caractères.");
+  if (signup && password !== f.get("confirm")) return fail("Les deux mots de passe sont différents.");
+  $("#send").disabled = true;
+  try {
+    const res = await fetch(`/api/auth/${signup ? "register" : "login"}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return fail(typeof data.detail === "string" ? data.detail : "Vérifiez les champs et réessayez.");
+    store.set("okapi_token", data.token);
+    store.set("okapi_user", JSON.stringify(data.user));
+    location.replace(nextPage());
+  } catch { fail("OkapiAI ne répond pas. Vérifiez votre connexion et réessayez."); }
+  finally { $("#send").disabled = false; }
+});
+</script>
+</body>
+</html>

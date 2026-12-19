@@ -95,10 +95,10 @@ function renderAccount() {
     $("#logout").onclick = () => { setSession(null); showToast("Vous êtes déconnecté.", "info"); };
   } else {
     el.innerHTML = `
-      <button id="login-btn" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-okapi-blue to-blue-600 text-white text-xs sm:text-sm font-bold shadow-md shadow-okapi-blue/25 transition-all cursor-pointer">
+      <a href="/inscription" class="hidden sm:inline-flex items-center px-3 py-2 text-sm font-semibold text-blue-700 dark:text-okapi-cyan hover:underline">Créer un compte</a>
+      <a href="/connexion" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-okapi-blue to-blue-600 text-white text-xs sm:text-sm font-bold shadow-md shadow-okapi-blue/25 transition-all cursor-pointer">
         <i data-lucide="log-in" class="w-4 h-4"></i><span>Connexion</span>
-      </button>`;
-    $("#login-btn").onclick = () => openLogin();
+      </a>`;
   }
   icons();
   const isAdmin = !!state.user?.is_admin;
