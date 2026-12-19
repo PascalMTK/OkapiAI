@@ -340,6 +340,7 @@ OkapiAI/
 | `python tools/import_audio_local.py <dossier>` | Découpe et pré-transcrit des cours audio locaux (MP3) |
 | `python tools/import_kikongo.py` | Importe le kikongo ya leta : [google/smol](https://huggingface.co/datasets/google/smol) (CC BY 4.0) et le cours FSI « Kituba Basic Course » (1963) |
 | `python tools/import_smol.py` | Importe le lexique courant et les phrases en lingala, tshiluba et swahili : [google/smol](https://huggingface.co/datasets/google/smol) (CC BY 4.0) |
+| `python tools/train_voice.py prepare --speaker kikongo-<compte>` | Prépare l'entraînement d'une voix kikongo avec les phrases lues sur `/enregistrer.html` (avec l'accord de la personne) ; suite : `train`, `check` |
 | `python tools/extraire_cours.py` | Produit les phrases traduites des cours depuis `dataset/knowledge/cours_corriges.tsv` |
 | `python tools/eval_traduction.py` | Mesure la traduction de l'IA sur des phrases mises de côté (chrF) |
 | `python tools/tag_language.py` · `transcribe_ln.py` | Repèrent et transcrivent les passages en lingala des clips |

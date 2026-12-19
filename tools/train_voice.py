@@ -6,6 +6,7 @@ Usage (avec un Python où `coqui-tts` est installé, voir le README) :
   python tools/train_voice.py check   --speaker florent     # valide la voix (backend lancé)
   python tools/train_voice.py sample  --speaker florent     # génère des phrases de test
   python tools/train_voice.py train   --speaker florent --fp16 --epochs 30   # rapide (carte 4 Go)
+  python tools/train_voice.py prepare --speaker kikongo-<compte>   # phrases lues sur /enregistrer.html
   python tools/train_voice.py prepare --speaker lingala-tous   # tous les locuteurs LRSC (sans le test)
 
 Données  : dataset/sources/lrsc/  (CC BY 4.0) -> backend/models/voix-<speaker>/data/
@@ -47,16 +48,24 @@ SENTENCES = {
     "lua": ["moyo webe udi muimpe ndi muimpe tuasakidila bikole",
             "muana wanyi udi kuenda ku kalasa lelu",
             "dina dianyi ndi okapiai ndi musue kukuambuluisha"],
+    "kg": ["mbote na nge nge ke mbote", "mono ke zola kusumba madia na zandu",
+           "bana ke kwenda na kalasi konso kilumbu"],
 }
 CHECK_EXTRA = {
     "ln": ["lobi tokokende na zando kosomba mbisi mpe pondu", "mama azali kolamba bilei na ndako",
            "olingi tosolola likambo nini lelo"],
     "lua": ["shala bimpe tuamonangana", "ndi musue kulonga tshiluba", "bantu ba bungi badi mu nzubu"],
+    "kg": ["mama ke lamba madia na nzo", "beto ke kwenda na bwala mbasi", "nge ke sala nki bubu yai"],
 }
 TSHILUBA_VOIX = Path(os.getenv("OKAPI_TSHILUBA_VOIX", "D:/okapi-data/tshiluba-voix")) / "data"
 
 
+KG = "kikongo-"          # « kikongo-<compte> » : phrases lues sur la page /enregistrer.html
+
+
 def lang_of(speaker: str) -> str:
+    if speaker.startswith(KG):
+        return "kg"
     return LANG_OF.get(speaker, "ln")
 
 
@@ -267,26 +276,49 @@ def prepare_parquet(speaker: str, max_clips: int) -> None:
     print(f"{speaker} : {len(lines)} phrases, {seconds / 60:.1f} min ({skipped} écartées) -> {data}")
 
 
+def lectures_of(speaker: str, db: Optional[Path] = None) -> list[tuple[Path, str]]:
+    """[(wav, texte)] lus par un compte, seulement s'il a accepté une voix de synthèse (voice_consent)."""
+    import sqlite3
+    data = Path(os.getenv("OKAPI_DATA_DIR", ROOT / "backend" / "data"))
+    con = sqlite3.connect(f"{(db or data / 'okapiai.db').resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "SELECT l.audio_path, l.text FROM lectures l JOIN users u ON u.id = l.user_id WHERE u.username = ? "
+            "AND l.lang = 'kg' AND l.audio_path IS NOT NULL AND l.voice_consent ORDER BY l.id",
+            (speaker[len(KG):],)).fetchall()
+    finally:
+        con.close()
+    return [(data / "lectures" / a, t) for a, t in rows]
+
+
 def prepare(speaker: str, max_clips: int = 100000) -> None:
     if lang_of(speaker) == "lua":
         return prepare_parquet(speaker, max_clips)
+    if lang_of(speaker) == "kg":
+        return prepare_files(speaker, lectures_of(speaker)[:max_clips])
     rows = [json.loads(l) for l in (LRSC / "metadata.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     if speaker == ALL_LN:   # toutes les voix LRSC, sans le test (gardé pour juger les voix : check --wide)
         rows = [r for r in rows if r.get("split") != "test"]
     else:
         rows = [r for r in rows if r["speaker_id"] == speaker]
+    prepare_files(speaker, [(ROOT / "dataset" / r["audio"], r["lingala"]) for r in rows])
+
+
+def prepare_files(speaker: str, files: list[tuple[Path, str]]) -> None:
+    """Écrit data/wavs et metadata.csv à partir de fichiers audio et de leur texte."""
+    if not files:
+        sys.exit(f"Aucun enregistrement pour {speaker}")
     data = out_dir(speaker) / "data"
     (data / "wavs").mkdir(parents=True, exist_ok=True)
     trim = ("silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,"
             "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse")
     lines, skipped, seconds = [], 0, 0.0
-    for r in rows:
-        text = clean_text(r["lingala"])
-        src = ROOT / "dataset" / r["audio"]
+    for src, raw_text in files:
+        text = clean_text(raw_text)
         if not text or not src.exists():
             skipped += 1
             continue
-        uid = Path(r["audio"]).stem
+        uid = src.stem
         dst = data / "wavs" / f"{uid}.wav"
         if not dst.exists():
             subprocess.run([ffmpeg(), "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-af", trim,
@@ -587,6 +619,9 @@ def wide_sentences(speaker: str, n: int) -> list:
     if lang_of(speaker) == "lua":
         src = ROOT / "dataset" / "sources" / "tshiluba" / "phrases.jsonl"
         rows = [json.loads(l)["text"] for l in src.read_text(encoding="utf-8").splitlines() if l.strip()]
+    elif lang_of(speaker) == "kg":
+        src = ROOT / "dataset" / "sources" / "kikongo" / "phrases.jsonl"
+        rows = [json.loads(l)["kg"] for l in src.read_text(encoding="utf-8").splitlines() if l.strip()]
     else:
         rows = [json.loads(l)["lingala"] for l in (LRSC / "metadata.jsonl").read_text(encoding="utf-8").splitlines()
                 if l.strip() and json.loads(l).get("split") == "test"]
