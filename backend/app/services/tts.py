@@ -184,7 +184,10 @@ class Synthesizer:
                 req = urllib.request.Request(f"{speech.ASR_URL}/health",
                                              headers={"X-Okapi-Token": speech.ASR_TOKEN} if speech.ASR_TOKEN else {})
                 with urllib.request.urlopen(req, timeout=5) as r:
-                    voices = tuple(json.loads(r.read() or b"{}").get("tts") or ())
+                    health = json.loads(r.read() or b"{}")
+                voices = tuple(health.get("tts") or ())
+                # identité de la voix lingala : un changement de voix sur le serveur invalide le cache
+                self._remote_version["@mms"] = str(health.get("ln_voice") or "")
             except Exception:
                 voices = ()
             # re-vérifiée vite tant qu'aucune voix n'est prête (serveur qui démarre), puis toutes les 30 s
@@ -308,10 +311,11 @@ class Synthesizer:
         voix locale), le serveur ne fait que la synthèse. Même cache que la voix MMS locale."""
         import urllib.request
         from . import speech
-        path = self.path_for(text, lang, "mmsr")
+        voice = self._mms_remote_voice(lang)
+        version = hashlib.sha1(self._remote_version.get("@mms", "").encode("utf-8")).hexdigest()[:6]
+        path = self.path_for(text, lang, f"mmsr{version}")
         if path.exists():
             return path
-        voice = self._mms_remote_voice(lang)
         parts = sentences(speakable_fr(text) if lang == "fr" else speakable(text))
         if not voice or not parts:
             return None

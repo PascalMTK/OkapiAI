@@ -4,7 +4,11 @@ Même logique que backend/app/services/speech.py, mais sur la machine du Space :
   - MMS (facebook/mms-1b-all) avec les adaptateurs lin / swh / fra ;
   - tshiluba : abdouaziiz/tshiluba (Whisper small affiné, balise de langue « fr »).
 
-Synthèse vocale (voix d'OkapiAI) : voix Meta MMS-TTS (VITS) lingala, swahili et français.
+Synthèse vocale (voix d'OkapiAI) :
+  - lingala : multilingual-tts/VITS-OpenBible-Lingala (Coqui TTS, CC BY-SA 4.0, 2 locuteurs ;
+    le serveur garde celui que sa propre reconnaissance lingala comprend le mieux).
+    La voix MMS khof312/mms-tts-lin ne sert plus que de secours : elle ne produit qu'un murmure.
+  - swahili et français : voix Meta MMS-TTS (VITS).
 
 API (protégée par l'en-tête X-Okapi-Token si le secret OKAPI_ASR_TOKEN est défini) :
   GET  /health                       -> {"langs": [...], "loaded": bool, "tts": [...]}
@@ -42,6 +46,8 @@ TOKEN = os.getenv("OKAPI_ASR_TOKEN", "")
 # Mêmes voix que backend/app/services/tts.py (licence CC BY-NC 4.0)
 TTS_VOICES = {"ln": "khof312/mms-tts-lin", "sw": "facebook/mms-tts-swh", "fr": "facebook/mms-tts-fra"}
 MAX_SENTENCES = 40
+LN_COQUI = os.getenv("OKAPI_TTS_LN_COQUI", "multilingual-tts/VITS-OpenBible-Lingala")
+LN_TEST = "mbote na yo, ozali malamu? nazali kosolola na yo na lingala lelo."
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # GPU sur Kaggle, processeur sur un Space
 DTYPE = torch.float16 if DEVICE == "cuda" else torch.float32
@@ -51,6 +57,7 @@ _lock = threading.Lock()
 _mms: dict = {}
 _lua: dict = {}
 _tts: dict = {}
+_coqui: dict = {}   # {"synth", "speaker", "rate"} : voix lingala Coqui
 
 
 def _load() -> None:
@@ -68,14 +75,52 @@ def _load() -> None:
                 log.info("Tshiluba chargé (%s)", LUA_MODEL)
             except Exception as exc:  # le reste du service fonctionne sans le tshiluba
                 log.warning("Tshiluba indisponible : %s", exc)
+        if not _coqui and LN_COQUI:
+            _load_coqui()
         for voice, repo in TTS_VOICES.items():
-            if voice in _tts:
+            if voice in _tts or (voice == "ln" and _coqui):
                 continue
             try:  # ~150 Mo par voix ; en float32 (VITS est instable en float16)
                 _tts[voice] = (AutoTokenizer.from_pretrained(repo), VitsModel.from_pretrained(repo).to(DEVICE).eval())
                 log.info("Voix %s chargée (%s)", voice, repo)
             except Exception as exc:
                 log.warning("Voix %s indisponible : %s", voice, exc)
+
+
+def _to16k(wav: np.ndarray, rate: int) -> np.ndarray:
+    if rate == SAMPLE_RATE:
+        return wav.astype(np.float32)
+    n = int(len(wav) * SAMPLE_RATE / rate)
+    return np.interp(np.linspace(0, len(wav) - 1, n), np.arange(len(wav)), wav).astype(np.float32)
+
+
+def _load_coqui() -> None:
+    """Voix lingala Coqui ; choisit le locuteur le mieux compris par la reconnaissance lingala (MMS)."""
+    try:
+        import difflib
+        from huggingface_hub import hf_hub_download
+        from TTS.tts.utils.speakers import SpeakerManager
+        from TTS.utils.synthesizer import Synthesizer
+        files = {k: hf_hub_download(LN_COQUI, f) for k, f in
+                 (("ckpt", "model_last.pth"), ("config", "config.json"), ("speakers", "speakers.pth"))}
+        synth = Synthesizer(tts_checkpoint=files["ckpt"], tts_config_path=files["config"],
+                            tts_speakers_file=files["speakers"], use_cuda=DEVICE == "cuda")
+        if synth.tts_model.speaker_manager is None:
+            synth.tts_model.speaker_manager = SpeakerManager(speaker_id_file_path=files["speakers"])
+        speakers = sorted(synth.tts_model.speaker_manager.speaker_names)
+        rate = synth.output_sample_rate
+        best = (-1.0, speakers[0])
+        for spk in speakers:
+            wav = np.asarray(synth.tts(text=LN_TEST, speaker_name=spk, split_sentences=False), dtype=np.float32)
+            heard, _ = _mms_run(_to16k(wav, rate), "lin")
+            score = difflib.SequenceMatcher(None, LN_TEST.replace(",", "").replace("?", "").replace(".", ""),
+                                            heard.lower()).ratio()
+            log.info("Voix lingala %s : « %s » (ressemblance %.2f)", spk, heard, score)
+            best = max(best, (score, spk))
+        _coqui.update(synth=synth, speaker=best[1], rate=rate)
+        log.info("Voix lingala Coqui retenue : %s (ressemblance %.2f)", best[1], best[0])
+    except Exception as exc:  # coqui-tts absent ou modèle illisible : voix MMS de secours
+        log.warning("Voix lingala Coqui indisponible : %s", exc)
 
 
 @app.on_event("startup")
@@ -115,7 +160,8 @@ def _lua_run(audio: np.ndarray) -> tuple[str, float]:
 def health(x_okapi_token: str | None = Header(None)):
     _check(x_okapi_token)
     langs = list(MMS_LANGS) + (["lua"] if _lua or LUA_MODEL else [])
-    return {"langs": langs, "loaded": bool(_mms), "device": DEVICE, "tts": sorted(_tts)}
+    return {"langs": langs, "loaded": bool(_mms), "device": DEVICE, "tts": sorted(set(_tts) | ({"ln"} if _coqui else set())),
+            "ln_voice": f"{LN_COQUI} / {_coqui['speaker']}" if _coqui else TTS_VOICES["ln"]}
 
 
 @app.post("/transcribe")
@@ -150,18 +196,25 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
         raise HTTPException(400, "Aucune phrase à dire")
     lead, pause = float(body.get("lead", 0.15)), float(body.get("pause", 0.35))
     _load()
-    if voice not in _tts:
+    coqui = voice == "ln" and bool(_coqui)
+    if not coqui and voice not in _tts:
         raise HTTPException(503, f"Voix {voice} indisponible")
-    tok, model = _tts[voice]
-    rate = model.config.sampling_rate
+    rate = _coqui["rate"] if coqui else _tts[voice][1].config.sampling_rate
     pieces = []
     with _lock:
         for s in sentences:
-            inputs = tok(s[:400], return_tensors="pt").to(DEVICE)
-            if inputs["input_ids"].shape[-1] <= 1:
+            if coqui:
+                wav = np.asarray(_coqui["synth"].tts(text=s[:400], speaker_name=_coqui["speaker"],
+                                                     split_sentences=False), dtype=np.float32)
+            else:
+                tok, model = _tts[voice]
+                inputs = tok(s[:400], return_tensors="pt").to(DEVICE)
+                if inputs["input_ids"].shape[-1] <= 1:
+                    continue
+                with torch.inference_mode():
+                    wav = model(**inputs).waveform[0].float().cpu().numpy()
+            if not wav.size:
                 continue
-            with torch.inference_mode():
-                wav = model(**inputs).waveform[0].float().cpu().numpy()
             if pieces:
                 pieces.append(np.zeros(int(rate * pause), dtype=np.float32))
             pieces.append(wav)

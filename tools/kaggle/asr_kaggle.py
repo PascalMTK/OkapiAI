@@ -51,6 +51,8 @@ time.sleep(2)
 
 # 1. Serveur et dépendances (torch et transformers sont déjà présents sur Kaggle)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "fastapi", "uvicorn"], check=True)
+# Voix lingala (Coqui TTS) : en cas d'échec, le serveur garde la voix MMS de secours
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"], check=False)
 urllib.request.urlretrieve(APP_URL, "app.py")
 urllib.request.urlretrieve(CLOUDFLARED, "cloudflared")
 os.chmod("cloudflared", 0o755)
