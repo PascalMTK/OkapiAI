@@ -554,6 +554,23 @@ def test_style_examples_by_language():
         assert "Pema moke" not in system and "Reposez-vous un peu" in system
 
 
+def test_course_review():
+    """Une phrase de cours relue par un locuteur l'emporte ; une phrase rejetée disparaît."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+    from extraire_cours import apply_reviews, read_pairs
+    pairs = read_pairs("# note\n@local-ln-x\n1|Je sais|Nayebi\n2|Je viens|Nayei\n3|Je dors|Nalali")
+    clips = {"local-ln-x": [{"lang": "ln", "needs_review": True, "lingala": "", "francais": ""},
+                            {"lang": "ln", "needs_review": False, "lingala": "Nazoya", "francais": "Je viens"},
+                            {"lang": "rejet", "needs_review": False, "lingala": "", "francais": ""}]}
+    out = apply_reviews(pairs, clips)
+    assert [(r["nat"], r["needs_review"]) for r in out] == [("Nayebi", True), ("Nazoya", False)]
+    try:
+        read_pairs("@local-ln-x\n1|sans traduction")
+        assert False, "ligne mal formée acceptée"
+    except ValueError as exc:
+        assert "ligne 2" in str(exc)
+
+
 def test_learning_games():
     """Quiz rapide et jeu de mémoire : toutes les langues, même sans phrase validée."""
     with TestClient(app) as c:
@@ -576,6 +593,7 @@ def test_learning_games():
 
 
 if __name__ == "__main__":
+    test_course_review()
     test_style_examples_by_language()
     test_no_invented_words()
     test_no_language_mix()
