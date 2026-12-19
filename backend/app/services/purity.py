@@ -86,6 +86,9 @@ class Purity:
                         direct.setdefault(key(ln), direct[fr])
                 national.update(w for k in vocab_lua._lua for w in k.split())
             # un mot qui existe dans la langue n'est jamais un mélange (« mama », « tata »)
+            if lang == "lua":      # lingala, même s'il traîne dans quelques phrases du corpus
+                direct["lelo"] = "lelu"
+                national.discard("lelo")
             self._national[lang] = national
             self._direct[lang] = {f: n for f, n in direct.items() if f not in national and key(n) != f}
 
