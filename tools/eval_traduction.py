@@ -1,4 +1,4 @@
-"""Mesure la traduction français -> tshiluba / lingala de l'IA sur des phrases mises de côté.
+"""Mesure la traduction français -> tshiluba / lingala / kikongo de l'IA sur des phrases mises de côté.
 
   python tools/eval_traduction.py choisir --lang lua --n 60        # tire le jeu de test (une fois)
   python tools/eval_traduction.py mesurer --lang lua --nom apres   # traduit et note
@@ -21,7 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EVAL = ROOT / "backend" / "data" / "eval"
 PAIRS = {"lua": (ROOT / "dataset/sources/tshiluba/paralleles.jsonl", "lua"),
-         "ln": (ROOT / "dataset/knowledge/phrases_cours_ln.jsonl", "ln")}
+         "ln": (ROOT / "dataset/knowledge/phrases_cours_ln.jsonl", "ln"),
+         "kg": (ROOT / "dataset/sources/kikongo/phrases.jsonl", "kg")}
 
 
 def chrf(hyp: str, ref: str, beta: float = 2.0, order: int = 6) -> float:
@@ -48,6 +49,8 @@ def choisir(lang: str, n: int) -> None:
         from app.services.lexicon import key
         from app.services.vocab_lua import _RELIGION
         rows = [r for r in rows if 4 <= len(r["fr"].split()) <= 12 and not _RELIGION.search(key(r["fr"] + " " + r["lua"]))]
+    elif lang == "kg":
+        rows = [r for r in rows if 4 <= len(r["fr"].split()) <= 12 and len(r["kg"].split()) >= 3]
     else:
         rows = [r for r in rows if len(r["fr"].split()) >= 2]
     random.Random(2026).shuffle(rows)
@@ -71,6 +74,8 @@ def mesurer(lang: str, nom: str, code: str, pause: float) -> None:
         def without_test(path):
             return [r for r in read(path) if not (isinstance(r.get("fr"), str) and r["fr"] in hidden)]
         parallels.read_jsonl = vocab_lua.read_jsonl = without_test
+        from app.services import vocab_kg
+        vocab_kg.read_jsonl = without_test
     except ImportError:
         pass                               # ancien code : il ne connaît pas ces phrases
     from app.services import conversation, llm

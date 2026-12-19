@@ -572,6 +572,28 @@ def test_course_review():
         assert "ligne 2" in str(exc)
 
 
+def test_kikongo():
+    """Kikongo ya leta : échanges de base, dictionnaire, formes verbales, phrases parallèles, contrôle."""
+    from app.services.basics import basic_reply
+    from app.services.hearing import for_lang
+    from app.services.purity import purity
+    from app.services.vocab_kg import vocab_kg
+    words, sentences = vocab_kg.size()
+    assert words > 2000 and sentences > 2000
+    assert vocab_kg.reverse("marché")[0] == "zandu" and vocab_kg.reverse("le travail")[0] == "kisalu"
+    assert "acheter" in vocab_kg.describe("sumbaka")["sens"]
+    assert vocab_kg.examples_for("je veux acheter des bananes")
+    assert basic_reply("kg", "Ebwe ?") and basic_reply("kg", "Zina na nge nani ?")
+    assert purity.clean("kg", "x", "Mono ke kwenda na marché.")[0] == "Mono ke kwenda na zandu."
+    assert purity.invented("kg", "Nge ke zola kusumba nki na zandu ?") == []
+    assert purity.invented("kg", "Nge ke zola kublabika ?") == ["kublabika"]
+    assert for_lang("kg").correct("mono ke kwenda na zandu")["fixes"] == []
+    with TestClient(app) as c:
+        r = c.post("/api/converse", json={"lang": "kg", "message": "comment dit-on maison en kikongo ?"}).json()
+        assert r["reply"] == "Nzo", r
+        assert c.post("/api/converse", json={"lang": "kg", "message": "mbote"}).json()["method"] == "base"
+
+
 def test_learning_games():
     """Quiz rapide et jeu de mémoire : toutes les langues, même sans phrase validée."""
     with TestClient(app) as c:
@@ -594,6 +616,7 @@ def test_learning_games():
 
 
 if __name__ == "__main__":
+    test_kikongo()
     test_course_review()
     test_style_examples_by_language()
     test_no_invented_words()
