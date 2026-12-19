@@ -40,3 +40,6 @@ dataset/sources/tshiluba/lexique_nt.jsonl
 dataset/sources/tshiluba/paralleles.jsonl
 dataset/sources/tshiluba/phrases_ecole.jsonl
 dataset/sources/tshiluba/pluriels.jsonl
+
+# kikongo : sources téléchargées et traductions en cours (tools/import_kikongo.py)
+dataset/sources/kikongo/brut/
