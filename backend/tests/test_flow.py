@@ -530,6 +530,7 @@ def test_no_invented_words():
         return                                   # corpus absents sur cette machine
     assert purity.invented("lua", "Udi musue kurantsha tshinyi lelu ku tshisalu ?") == ["kurantsha"]
     assert purity.invented("lua", "Udi musue kusumba tshinyi lelu ku tshisalu ?") == []
+    assert purity.invented("lua", "Ndi mua kukuambuluisha.") == []      # verbe connu + complément
     assert purity.invented("ln", "Olingi kosomba nini na zando ?") == []
     assert purity.invented("sw", "neno lisilojulikana") == []         # vocabulaire trop petit pour juger
     orig = conversation.claude_chat.repair
@@ -542,6 +543,15 @@ def test_no_invented_words():
         assert conversation.polish("lua", "x", "Udi musue kurantsha tshinyi ?", "f")[0] == "Udi musue kurantsha tshinyi ?"
     finally:
         conversation.claude_chat.repair = orig
+
+
+def test_style_examples_by_language():
+    """Les exemples de ton en lingala ne sont pas montrés à l'IA dans les autres langues."""
+    from app.services.llm import build_messages
+    assert "Pema moke" in build_messages("ln", "x", [], [])[0]
+    for lang in ("lua", "sw", "kg"):
+        system = build_messages(lang, "x", [], [])[0]
+        assert "Pema moke" not in system and "Reposez-vous un peu" in system
 
 
 def test_learning_games():
@@ -566,6 +576,7 @@ def test_learning_games():
 
 
 if __name__ == "__main__":
+    test_style_examples_by_language()
     test_no_invented_words()
     test_no_language_mix()
     test_course_lessons()

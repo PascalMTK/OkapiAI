@@ -173,7 +173,9 @@ class Purity:
             w, k = m.group(0), key(m.group(0))
             if len(k) < 4 or w[0].isupper() or k in said or k in _ALLOWED or k in out:
                 continue
-            known = (lua_key(w) in self._lua_forms or vocab_lua.lemma(w)) if lang == "lua" else heard._known(k)
+            # « kukuambuluisha » : ku + ku (te) + ambuluisha, verbe connu avec un complément
+            verb = re.sub(r"^ku(?:ku|mu|ba|tu|nu|di|ci|bi)(?=\w{4})", "ku", lua_key(w))
+            known = (lua_key(w) in self._lua_forms or verb in self._lua_forms or vocab_lua.lemma(w)) if lang == "lua" else heard._known(k)
             if not known:
                 out.append(k)
         return out
