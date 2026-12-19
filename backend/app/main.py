@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from .config import ADMIN_PASSWORD, ADMIN_USERNAME, AUDIO_DIR, FRONTEND_DIR, MIN_SIMILAR
 from .database import Base, SessionLocal, engine, get_db
 from .models import Contribution, TrainingEntry, User
-from .routers import admin, auth, chat, contributions, learn
+from .routers import admin, auth, chat, contributions, learn, lectures
 from .security import hash_password, user_from_token
 from .services.llm import claude_chat
 from .services.speech import recognizer
@@ -117,7 +117,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="OkapiAI", version="0.1.0", lifespan=lifespan,
               description="Traduction, voix et apprentissage : lingala, swahili, kikongo, tshiluba.")
 
-for r in (auth.router, chat.router, contributions.router, learn.router, admin.router):
+for r in (auth.router, chat.router, contributions.router, learn.router, lectures.router, admin.router):
     app.include_router(r)
 
 

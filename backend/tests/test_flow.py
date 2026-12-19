@@ -603,6 +603,60 @@ def test_kikongo():
         assert c.post("/api/converse", json={"lang": "kg", "message": "mbote"}).json()["method"] == "base"
 
 
+def test_kikongo_readings():
+    """Lectures à voix haute : accord, contrôle du son, confidentialité, suppression, reprise par l'entraînement."""
+    import io
+    import math
+    import wave
+    from array import array
+    from app.config import DATA_DIR, LECTURES_DIR
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+    import train_voice
+
+    def wav(seconds=2.0, level=0.3, rate=48000):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+            w.writeframes(array("h", (int(32767 * max(-1, min(1, level * math.sin(i / 20))))
+                                      for i in range(int(seconds * rate)))).tobytes())
+        return buf.getvalue()
+
+    with TestClient(app) as c:
+        a, b = _user(c, "lecteur_a"), _user(c, "lecteur_b")
+        assert c.get("/api/lectures/next").status_code == 401
+        assert c.get("/api/lectures/next?lang=fr", headers=a).status_code == 400
+        first = c.get("/api/lectures/next", headers=a).json()
+        assert first["progress"]["count"] == 0 and len(first["sentences"]) == 5
+        s1, s2, s3 = first["sentences"][:3]
+
+        def send(s, data, who=a, **form):
+            return c.post("/api/lectures", headers=who, files={"audio": ("x.wav", data, "audio/wav")},
+                          data={"lang": "kg", "key": s["key"], "consent": "true", **form})
+        assert send(s1, wav(), consent="false").status_code == 400
+        for broken in (wav(0.3), wav(13), wav(level=0.01), wav(level=3), wav(rate=8000), b"pas un wav"):
+            assert send(s1, broken).status_code == 422
+        assert list(LECTURES_DIR.iterdir()) == []             # rien n'est gardé d'un refus
+        r = send(s1, wav(), voice_consent="true")
+        assert r.status_code == 200 and r.json()["progress"] == {"count": 1, "seconds": 2.0}, r.text
+        assert send(s1, wav()).status_code == 409 and len(list(LECTURES_DIR.iterdir())) == 1
+        assert send(s2, wav()).status_code == 200              # sans accord pour la voix de synthèse
+        assert c.post("/api/lectures/flag", headers=a, data={"lang": "kg", "key": s3["key"]}).status_code == 200
+        left = {s["key"] for s in c.get("/api/lectures/next", headers=a).json()["sentences"]}
+        assert not left & {s1["key"], s2["key"], s3["key"]}
+        assert len(c.get("/api/lectures/mine", headers=a).json()) == 2
+        rid = r.json()["id"]
+        assert c.get(f"/api/lectures/{rid}/audio", headers=a).content == wav()
+        assert c.get(f"/api/lectures/{rid}/audio", headers=b).status_code == 404
+        assert c.delete(f"/api/lectures/{rid}", headers=b).status_code == 404
+        # l'entraînement de la voix ne prend que les phrases autorisées pour cela
+        files = train_voice.lectures_of("kikongo-lecteur_a", DATA_DIR / "okapiai.db")
+        assert [t for _, t in files] == [s1["text"]] and files[0][0].exists()
+        assert train_voice.lectures_of("kikongo-lecteur_b") == []
+        assert c.delete(f"/api/lectures/{rid}", headers=a).json()["progress"]["count"] == 1
+        assert len(list(LECTURES_DIR.iterdir())) == 1
+        assert "Prêtez votre voix" in c.get("/enregistrer.html").text
+
+
 def test_learning_games():
     """Quiz rapide et jeu de mémoire : toutes les langues, même sans phrase validée."""
     with TestClient(app) as c:
@@ -626,6 +680,7 @@ def test_learning_games():
 
 if __name__ == "__main__":
     test_kikongo()
+    test_kikongo_readings()
     test_course_review()
     test_style_examples_by_language()
     test_no_invented_words()
