@@ -39,6 +39,11 @@ def french_words(text: str) -> list[str]:
     return [w for w in re.sub(r"\b(?:qu|[a-z])'", " ", key(text)).split() if w not in FR_STOP and len(w) > 2]
 
 
+def _short(_text: str, pair: dict) -> bool:
+    """Une longue phrase de presse aide peu et encombre l'IA."""
+    return len(pair["fr"].split()) <= 22
+
+
 class Parallels:
     """`pairs` : [{"fr", "nat", "label"}]. `nat_key` : clé de comparaison de la langue nationale."""
 
@@ -83,8 +88,11 @@ class Parallels:
         return [{"texte": p["nat"], "sens": f"{p['fr']} ({p['label']})"} for p in self.search(text, limit, floor)]
 
 
+SMOL = DATASET_DIR / "sources" / "smol"                      # tools/import_smol.py
+
+
 class LingalaLessons:
-    """Phrases des cours audio de lingala (français + lingala), chargées à la première demande."""
+    """Phrases traduites de lingala (cours audio, SmolSent), chargées à la première demande."""
     PATH = DATASET_DIR / "knowledge" / "phrases_cours_ln.jsonl"
     # mots outils, et surtout « te » : négation en lingala, pronom en français (« je veux te voir »)
     STOP = frozenset("te na ya yo ye pe mpe po ba ke nga ngai".split())
@@ -97,8 +105,10 @@ class LingalaLessons:
         with self._lock:
             if self._par is None:
                 self._par = Parallels([{"fr": r["fr"], "nat": r["ln"], "label": "cours de lingala"}
-                                       for r in read_jsonl(self.PATH)], nat_stop=self.STOP)
-                log.info("Cours de lingala : %d phrases traduites", len(self._par.pairs))
+                                       for r in read_jsonl(self.PATH)] +
+                                      [{"fr": r["fr"], "nat": r["ln"], "label": "phrase traduite"}
+                                       for r in read_jsonl(SMOL / "phrases_ln.jsonl")], nat_stop=self.STOP, accept=_short)
+                log.info("Lingala : %d phrases traduites", len(self._par.pairs))
             return self._par
 
 

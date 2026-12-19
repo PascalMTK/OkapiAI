@@ -22,6 +22,7 @@ from ..config import DATASET_DIR
 log = logging.getLogger("okapiai.lexicon")
 
 KAIKKI = DATASET_DIR / "sources" / "kaikki" / "kaikki.org-dictionary-Lingala.jsonl"
+SMOL = DATASET_DIR / "sources" / "smol" / "mots_ln.jsonl"   # tools/import_smol.py
 WIKI = DATASET_DIR / "knowledge" / "lexique_wikipedia.jsonl"
 
 # Français -> lingala courant de Kinshasa. Le Wiktionnaire donne parfois d'abord un emprunt rare
@@ -82,6 +83,7 @@ class Lexicon:
         self._lock = threading.Lock()
         self._ln: Optional[dict[str, list[Entry]]] = None   # clé lingala -> entrées
         self._fr: dict[str, list[str]] = {}                 # clé française -> mots lingala
+        self._current: dict[str, list[str]] = {}            # idem, lexique courant (GATITOS)
 
     # ---------- chargement ----------
     def _load(self) -> None:
@@ -131,6 +133,11 @@ class Lexicon:
                                 words = ranked.setdefault(pk, {})
                                 words[e.word] = min(rank, words.get(e.word, rank))
             fr = {pk: [w for w, _ in sorted(ws.items(), key=lambda x: x[1])] for pk, ws in ranked.items()}
+            if SMOL.exists():
+                for line in SMOL.read_text(encoding="utf-8").splitlines():
+                    r = json.loads(line)
+                    if key(r["fr"]) != key(r["ln"]):       # « internet » = internet : rien à apprendre
+                        self._current.setdefault(key(r["fr"]), []).append(r["ln"][:1].lower() + r["ln"][1:])
             self._ln, self._fr = ln, fr
             log.info("Lexique lingala : %d mots, %d sens français", len(ln), len(fr))
 
@@ -192,6 +199,8 @@ class Lexicon:
         out = list(next((v for f, v in COMMON_FR.items() if key(f) == k), []))
         if out:
             return out  # l'usage courant suffit (pas d'emprunt rare en second choix)
+        # lexique courant traduit par des professionnels, avant le Wiktionnaire (mots parfois rares)
+        out = list(self._current.get(k, []))
         for w in self._fr.get(k, []):
             if key(w) not in {key(o) for o in out}:
                 out.append(w)

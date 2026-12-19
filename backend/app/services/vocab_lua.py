@@ -3,6 +3,7 @@
 Sources de dataset/sources/tshiluba/, de la plus courante à la plus biblique :
   vocab_fr.jsonl     glossaire du blog « Des mots et des langues » (tools/import_eklablog_lua.py)
   cours_lua.jsonl    mots et phrases des cours audio (tools/extraire_cours.py)
+  ../smol/mots_lua.jsonl  lexique courant GATITOS, Google (tools/import_smol.py)
   lexique_nt.jsonl   lexique français/tshiluba du Nouveau Testament (tools/import_lexique_nt.py)
   paralleles.jsonl   définitions traduites du même livre : phrases parallèles
 Les fichiers absents sont ignorés.
@@ -25,6 +26,7 @@ SOURCES = DATASET_DIR / "sources" / "tshiluba"
 # (fichier, étiquette montrée à l'IA, rang : 0 = usage courant)
 WORDS = (("vocab_fr.jsonl", "glossaire tshiluba", 0),
          ("cours_lua.jsonl", "cours de tshiluba", 0),
+         ("../smol/mots_lua.jsonl", "lexique courant", 0),
          ("lexique_nt.jsonl", "lexique tshiluba", 1))
 _ARTICLE = re.compile(r"^(?:le|la|les|l'|un|une|des|du|de la|de l'|se|s')\s*(?=\w)")
 
