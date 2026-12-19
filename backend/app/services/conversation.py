@@ -101,6 +101,22 @@ def parse_phrase_request(message: str) -> Optional[str]:
     return None
 
 
+def polish(lang: str, message: str, reply: str, french: Optional[str]) -> tuple[str, Optional[str]]:
+    """Relit une réponse de l'IA : pas de mélange (« na marché » -> « na zando »), pas de mot inventé."""
+    reply, new = purity.clean(lang, message, reply, lambda r, w: claude_chat.rewrite(lang, r, w))
+    french = new or french
+    unknown = purity.invented(lang, reply, message)
+    if unknown and french:
+        hints = (vocab_lua.examples_for(french) if lang == "lua"
+                 else lexicon.examples_for(french) + lessons_ln.get().examples_for_ai(french, limit=4))
+        fixed = claude_chat.repair(lang, reply, french, unknown, hints)
+        # gardée seulement si elle est vraiment meilleure
+        if fixed and len(purity.invented(lang, fixed["reply"], message)) < len(unknown) \
+                and not purity.foreign(lang, fixed["reply"]):
+            return fixed["reply"], fixed.get("reply_fr") or french
+    return reply, french
+
+
 def answer_phrase(db: Session, lang: str, phrase: str) -> dict:
     """Traduction d'une phrase, et rien d'autre : dataset validé, puis IA guidée par le dictionnaire,
     puis modèle de traduction / mot à mot."""
@@ -121,7 +137,7 @@ def answer_phrase(db: Session, lang: str, phrase: str) -> dict:
         hints += lessons_ln.get().examples_for_ai(phrase, limit=6)
     ai = claude_chat.translate(lang, phrase, hints)
     if ai:
-        reply, _ = purity.clean(lang, "", ai["reply"].strip(), lambda r, w: claude_chat.rewrite(lang, r, w))
+        reply, _ = polish(lang, "", ai["reply"].strip(), phrase)
         out.update(reply=reply[:1].upper() + reply[1:], reply_fr=phrase[:1].upper() + phrase[1:], method="ia")
         return out
     if t.get("translation"):
@@ -433,7 +449,6 @@ def converse(db: Session, lang: str, message: str, history: list[dict], voice: b
         examples += vocab_lua.examples_for(message) + corpus_lua.examples_for_ai(message, k=4)
     ai = claude_chat.reply(lang, message, history, examples, voice=voice)
     if ai:
-        # pas de mélange : « na marché » -> « na zando »
-        reply, french = purity.clean(lang, message, ai["reply"], lambda r, w: claude_chat.rewrite(lang, r, w))
-        out.update(reply=reply, reply_fr=french or ai["reply_fr"], method="ia")
+        reply, french = polish(lang, message, ai["reply"], ai["reply_fr"])
+        out.update(reply=reply, reply_fr=french, method="ia")
     return out

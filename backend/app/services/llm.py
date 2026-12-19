@@ -382,6 +382,20 @@ class LLMChain:
         return self._run(system, [{"role": "user", "content": (
             f"<texte>\n{reply}\n</texte>\n\n<mots_a_remplacer>\n{listed}\n</mots_a_remplacer>")}])
 
+    def repair(self, lang: str, reply: str, french: str, unknown: list[str], hints: list[dict]) -> Optional[dict]:
+        """Réécrit une réponse dont des mots sont introuvables dans la langue (probablement inventés)."""
+        if not self.active():
+            return None
+        ex = "\n".join(f"- {h['texte']}  =  {h['sens']}" for h in hints) or "(aucun)"
+        system = (f"Tu relis un texte écrit en {LANG_DETAILS.get(lang, LANGUAGES[lang])}. Certains mots n'existent dans aucun "
+                  "dictionnaire ni corpus de la langue : remplace-les par des mots courants qui existent, de préférence ceux "
+                  "fournis, ou reformule plus simplement. Garde le sens donné en français et le reste du texte. N'invente aucun "
+                  "mot et n'emploie ni français ni autre langue. Dans « reply », écris le texte corrigé, sans balises ; dans "
+                  "« reply_fr », sa traduction française, en vouvoyant." + PHRASEBOOK.get(lang, ""))
+        return self._run(system, [{"role": "user", "content": (
+            f"<texte>\n{reply}\n</texte>\n\n<sens>\n{french}\n</sens>\n\n<mots_introuvables>\n{', '.join(unknown)}\n"
+            f"</mots_introuvables>\n\n<mots_utiles>\n{ex}\n</mots_utiles>")}])
+
     def _run(self, system: str, messages: list[dict]) -> Optional[dict]:
         providers = self.active()
         now = time.monotonic()

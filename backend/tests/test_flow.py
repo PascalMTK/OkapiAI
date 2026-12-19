@@ -522,6 +522,28 @@ def test_no_language_mix():
     assert clean("ln", "Bonne famille na yo.", lambda r, w: None)      # IA absente : pas d'erreur
 
 
+def test_no_invented_words():
+    """Un mot introuvable dans la langue fait relire la réponse ; la correction doit être meilleure."""
+    from app.services import conversation
+    from app.services.purity import purity
+    if not purity.invented("lua", "kurantsha"):
+        return                                   # corpus absents sur cette machine
+    assert purity.invented("lua", "Udi musue kurantsha tshinyi lelu ku tshisalu ?") == ["kurantsha"]
+    assert purity.invented("lua", "Udi musue kusumba tshinyi lelu ku tshisalu ?") == []
+    assert purity.invented("ln", "Olingi kosomba nini na zando ?") == []
+    assert purity.invented("sw", "neno lisilojulikana") == []         # vocabulaire trop petit pour juger
+    orig = conversation.claude_chat.repair
+    try:
+        good = {"reply": "Udi musue kusumba tshinyi ?", "reply_fr": "Que voulez-vous acheter ?"}
+        conversation.claude_chat.repair = lambda *a: good
+        assert conversation.polish("lua", "x", "Udi musue kurantsha tshinyi ?", "Que voulez-vous acheter ?") == \
+            (good["reply"], good["reply_fr"])
+        conversation.claude_chat.repair = lambda *a: {"reply": "Udi musue kurantsha blabliko ?", "reply_fr": "?"}
+        assert conversation.polish("lua", "x", "Udi musue kurantsha tshinyi ?", "f")[0] == "Udi musue kurantsha tshinyi ?"
+    finally:
+        conversation.claude_chat.repair = orig
+
+
 def test_learning_games():
     """Quiz rapide et jeu de mémoire : toutes les langues, même sans phrase validée."""
     with TestClient(app) as c:
@@ -544,6 +566,7 @@ def test_learning_games():
 
 
 if __name__ == "__main__":
+    test_no_invented_words()
     test_no_language_mix()
     test_course_lessons()
     test_learning_games()
