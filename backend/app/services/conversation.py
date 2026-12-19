@@ -30,7 +30,7 @@ from .vocab_lua import vocab_lua
 from .frenchforms import candidates
 from .lexicon import COMMON_FR, key, lexicon
 from .llm import claude_chat
-from .parallels import lessons_ln
+from .parallels import lessons_ln, sentences_sw
 from .purity import purity
 
 MAX_EXAMPLES = 25
@@ -133,7 +133,8 @@ def answer_phrase(db: Session, lang: str, phrase: str) -> dict:
         out.update(reply=t["translation"], method="dataset", audio_url=t.get("audio_url"))
         return out
     hints = (vocab_lua.examples_for(phrase) if lang == "lua"
-             else vocab_kg.examples_for(phrase, sentences=8) if lang == "kg" else [])
+             else vocab_kg.examples_for(phrase, sentences=8) if lang == "kg"
+             else sentences_sw.get().examples_for_ai(phrase, limit=6) if lang == "sw" else [])
     if lang == "ln":  # mots du dictionnaire pour chaque mot français de la phrase
         for w in dict.fromkeys(re.findall(r"[\wàâçéèêëîïôûùüœ'-]+", phrase.lower())):
             w = re.sub(r"^(?:l|d|j|m|t|s|n|qu)'", "", w)
@@ -457,6 +458,8 @@ def converse(db: Session, lang: str, message: str, history: list[dict], voice: b
         examples += vocab_lua.examples_for(message) + corpus_lua.examples_for_ai(message, k=4)
     elif lang == "kg":
         examples += vocab_kg.examples_for(message)
+    elif lang == "sw":
+        examples += sentences_sw.get().examples_for_ai(message, limit=5)
     ai = claude_chat.reply(lang, message, history, examples, voice=voice)
     if ai:
         reply, french = polish(lang, message, ai["reply"], ai["reply_fr"])

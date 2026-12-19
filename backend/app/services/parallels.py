@@ -112,4 +112,21 @@ class LingalaLessons:
             return self._par
 
 
+class SwahiliSentences:
+    """Phrases traduites de swahili (SmolSent)."""
+    STOP = frozenset("na ya wa za la kwa ni cha vya katika hii hiyo huo je si".split())
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._par: Optional[Parallels] = None
+
+    def get(self) -> Parallels:
+        with self._lock:
+            if self._par is None:
+                self._par = Parallels([{"fr": r["fr"], "nat": r["sw"], "label": "phrase traduite"}
+                                       for r in read_jsonl(SMOL / "phrases_sw.jsonl")], nat_stop=self.STOP, accept=_short)
+            return self._par
+
+
 lessons_ln = LingalaLessons()
+sentences_sw = SwahiliSentences()
