@@ -44,19 +44,30 @@ token = secret("OKAPI_ASR_TOKEN", OKAPI_ASR_TOKEN)
 if not okapi_url or not token:
     sys.exit("OKAPI_URL et OKAPI_ASR_TOKEN sont nécessaires (secrets Kaggle ou valeurs en haut du script).")
 
+print("1/6 Arrêt de l'ancien serveur…", flush=True)
 # 0. Cellule relancée : l'ancien serveur et l'ancien tunnel tournent encore et bloqueraient le port
 subprocess.run(["pkill", "-f", f"uvicorn app:app --host 127.0.0.1 --port {PORT}"], check=False)
 subprocess.run(["pkill", "-f", "cloudflared tunnel"], check=False)
 time.sleep(2)
 
 # 1. Serveur et dépendances (torch et transformers sont déjà présents sur Kaggle)
+print("2/6 Installation du serveur web…", flush=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "fastapi", "uvicorn"], check=True)
 # Voix lingala (Coqui TTS) : en cas d'échec, le serveur garde la voix MMS de secours (mais on affiche l'erreur)
-coqui_res = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"], check=False)
+import importlib.util
+if importlib.util.find_spec("TTS") is not None:   # déjà installé dans cette session : on gagne plusieurs minutes
+    coqui_res = subprocess.CompletedProcess([], 0)
+else:
+    print("3/6 Installation de la voix lingala (coqui-tts, 2 à 5 min)…", flush=True)
+    try:
+        coqui_res = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"], check=False, timeout=900)
+    except subprocess.TimeoutExpired:
+        coqui_res = subprocess.CompletedProcess([], -1)
 if coqui_res.returncode == 0:
     print("coqui-tts installé (voix lingala OpenBible activée).", flush=True)
 else:
     print(f"Attention : installation de coqui-tts échouée (code {coqui_res.returncode}) -> voix MMS de secours.", flush=True)
+print("4/6 Téléchargement du serveur et du tunnel…", flush=True)
 urllib.request.urlretrieve(APP_URL, "app.py")
 urllib.request.urlretrieve(CLOUDFLARED, "cloudflared")
 os.chmod("cloudflared", 0o755)
@@ -84,9 +95,16 @@ def get(url: str, timeout: int = 10) -> str:
         return res.read().decode("utf-8")
 
 
+print("5/6 Chargement des modèles dans le GPU (5 à 10 min au premier lancement)…", flush=True)
 # Attendre que TOUS les modèles (ASR + voix Coqui/MMS) soient chargés
 health_info = {}
-for _ in range(240):
+for i in range(240):
+    if i and i % 12 == 0:
+        print(f"   … toujours en chargement ({i // 12} min)", flush=True)
+    if server.poll() is not None:
+        print("Le serveur s'est arrêté pendant le chargement. Fin de server.log :", flush=True)
+        print(open("server.log", encoding="utf-8", errors="replace").read()[-3000:], flush=True)
+        break
     try:
         health_info = json.loads(get(f"http://127.0.0.1:{PORT}/health"))
         if health_info.get("loaded"):
@@ -94,6 +112,7 @@ for _ in range(240):
     except Exception:
         pass
     time.sleep(5)
+print("6/6 Prêt.", flush=True)
 print("Modèles :", json.dumps(health_info, ensure_ascii=False), flush=True)
 print("Voix lingala active :", health_info.get("ln_voice"), flush=True)
 if health_info.get("ln_error"):
