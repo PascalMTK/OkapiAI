@@ -231,7 +231,8 @@ def test_word_meaning():
         # « comment dit-on X » : la traduction seule, en écriture courante (les tons à part)
         r = ask("Comment dit-on maison en lingala ?")
         assert r["method"] == "lexique" and r["kind"] == "traduction" and r["reply"] == "Ndako", r
-        assert r["pron"] == "ndáko" and r["tts_url"]
+        from app.services.tts import synthesizer
+        assert r["pron"] == "ndáko" and bool(r["tts_url"]) == synthesizer.supports("ln")   # voix non installées en CI
 
         # « comment dit-on merci », aussi demandé en lingala : l'usage courant (matondo), pas l'emprunt rare
         for q in ("Ndenge nini nakoloba 'merci' na lingala?", "merci en lingala c'est quoi ?"):
