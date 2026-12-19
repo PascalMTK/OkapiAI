@@ -226,6 +226,10 @@ PRESETS = {
                # alias qui suit toujours le dernier Flash Lite (les versions numérotées sont retirées ;
                # le Flash complet est souvent saturé sur l'offre gratuite : OKAPI_GEMINI_MODEL=gemini-flash-latest)
                "key_env": "GEMINI_API_KEY", "model": "gemini-flash-lite-latest", "label": "Gemini"},
+    # 2e modèle Gemini, essayé avant de quitter Gemini : même clé, souvent libre quand le premier est
+    # saturé, et bien meilleur que Groq en langues congolaises
+    "gemini_backup": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                      "key_env": "GEMINI_API_KEY", "model": "gemini-3.1-flash-lite", "label": "Gemini (secours)"},
     "groq": {"base_url": "https://api.groq.com/openai/v1",
              "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-120b", "label": "Groq"},
 }
@@ -326,6 +330,8 @@ class LLMChain:
                 self.providers.append(ClaudeProvider())
             elif name in PRESETS:
                 self.providers.append(OpenAICompatProvider(name))
+                if name == "gemini":
+                    self.providers.append(OpenAICompatProvider("gemini_backup"))   # OKAPI_GEMINI_BACKUP_MODEL= : sans
             else:
                 log.warning("Service IA inconnu ignoré : %s", name)
         self._paused: dict[str, float] = {}

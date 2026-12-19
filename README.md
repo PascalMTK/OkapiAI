@@ -123,7 +123,7 @@ uvicorn app.main:app --reload
 Copiez `backend/.env.example` en `backend/.env` et collez vos clés gratuites :
 [Gemini](https://aistudio.google.com/apikey) (`GEMINI_API_KEY`) et [Groq](https://console.groq.com/keys) (`GROQ_API_KEY`).
 
-OkapiAI essaie **Gemini, puis Groq** : si l'un atteint sa limite gratuite ou ne répond pas, l'autre prend le relais automatiquement. Aucun paquet à installer. Les IA restent ancrées sur le dataset validé, le lexique et le corpus, mais peuvent faire des erreurs en langue nationale.
+OkapiAI essaie **Gemini, puis Groq** : si l'un atteint sa limite gratuite ou ne répond pas, l'autre prend le relais automatiquement. Un second modèle Gemini est essayé avant Groq, plus faible en langues congolaises. Aucun paquet à installer. Les IA restent ancrées sur le dataset validé, le lexique et le corpus, mais peuvent faire des erreurs en langue nationale.
 
 ## 🎙️ Voix live
 
@@ -223,6 +223,7 @@ Toutes les options se règlent par variables d'environnement (ou dans `backend/.
 | `GEMINI_API_KEY` · `GROQ_API_KEY` | — | Clés gratuites des services IA |
 | `OKAPI_LLM_PROVIDERS` | `gemini,groq` | Ordre d'essai des services |
 | `OKAPI_GEMINI_MODEL` | `gemini-flash-lite-latest` | Modèle Gemini |
+| `OKAPI_GEMINI_BACKUP_MODEL` | `gemini-3.1-flash-lite` | 2e modèle Gemini, essayé avant Groq (vide = désactivé) |
 | `OKAPI_GROQ_MODEL` | `openai/gpt-oss-120b` | Modèle Groq |
 | `OKAPI_LLM_TIMEOUT` | `12` | Délai maximum d'une réponse (secondes) |
 | `OKAPI_LLM_ENABLED` | — | `0` pour couper l'IA |
