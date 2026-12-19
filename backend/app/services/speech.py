@@ -53,6 +53,32 @@ def _known_lingala(lang: str, text: str) -> bool:
         return bool(words) and known / len(words) >= 0.5
     except Exception:
         return False
+def _detect_with(run, langs: list[str], engine: str = "") -> tuple[Optional[str], Optional[str]]:
+    """Détection automatique commune (MMS local ou serveur distant) : `run(lang)` -> (texte, confiance).
+
+    Le bonus « mots lingala connus » s'applique quel que soit l'adaptateur : sur du lingala,
+    l'adaptateur swahili transcrit parfois mieux (« sambo » au lieu de « nkambo ») mais la
+    phrase reste du lingala. Si la meilleure transcription est faite de mots lingala connus,
+    on la garde et on la classe en lingala."""
+    results = []
+    for lang in langs:
+        text, conf = run(lang)
+        known = _known_lingala("ln", text)
+        score = conf + (PREFER if lang == langs[0] else 0.0) + (LEXICON_BONUS if known else 0.0)
+        log.info("Détection%s : %s -> %.3f (score %.3f) « %s »", engine, lang, conf, score, text[:60])
+        if text:
+            results.append((score, lang, text))
+        if conf >= SURE or (known and conf >= 0.6):
+            break  # langue reconnue avec assurance : on gagne le temps du 2e essai
+    if not results:
+        return None, None
+    _, lang, text = max(results)
+    if lang != "ln" and "ln" in langs and _known_lingala("ln", text):
+        log.info("Détection%s : transcription %s faite de mots lingala connus, classée en lingala", engine, lang)
+        lang = "ln"
+    return lang, text
+
+
 _LN_ADAPTER = _LOCAL_MMS.parent / "mms-lin-affine" / "adapter.lin.safetensors"
 MMS_LANGS = {"ln": "lin", "sw": "swh", "fr": "fra"}
 WHISPER_LANGS = {"fr": "fr", "sw": "sw", "ln": "ln"}
@@ -169,20 +195,7 @@ class MMSRecognizer:
             self._load()
             if self._model is None:
                 return None, None
-            results = []
-            for lang in langs:
-                text, conf = self._run(audio, MMS_LANGS[lang])
-                known = _known_lingala(lang, text)
-                score = conf + (PREFER if lang == langs[0] else 0.0) + (LEXICON_BONUS if known else 0.0)
-                log.info("Détection : %s -> %.3f (score %.3f) « %s »", lang, conf, score, text[:60])
-                if text:
-                    results.append((score, lang, text))
-                if conf >= SURE or (known and conf >= 0.6):
-                    break  # langue reconnue avec assurance : on gagne le temps du 2e essai
-            if not results:
-                return None, None
-            _, lang, text = max(results)
-            return lang, text
+            return _detect_with(lambda lang: self._run(audio, MMS_LANGS[lang]), langs)
 
 
 class WhisperRecognizer:
@@ -274,21 +287,8 @@ class RemoteRecognizer:
         return self._run(audio, lang)[0] or None
 
     def detect(self, audio, langs: list[str]) -> tuple[Optional[str], Optional[str]]:
-        """Même règle que MMSRecognizer.detect : la langue la plus sûre, le lingala à égalité."""
-        results = []
-        for lang in langs:
-            text, conf = self._run(audio, lang)
-            known = _known_lingala(lang, text)
-            score = conf + (PREFER if lang == langs[0] else 0.0) + (LEXICON_BONUS if known else 0.0)
-            log.info("Détection (distante) : %s -> %.3f (score %.3f) « %s »", lang, conf, score, text[:60])
-            if text:
-                results.append((score, lang, text))
-            if conf >= SURE or (known and conf >= 0.6):
-                break
-        if not results:
-            return None, None
-        _, lang, text = max(results)
-        return lang, text
+        """Même règle que MMSRecognizer.detect (fonction commune _detect_with)."""
+        return _detect_with(lambda lang: self._run(audio, lang), langs, " (distante)")
 
     def warmup(self) -> None:
         """Réveille le Space dès le démarrage d'OkapiAI (il charge ses modèles en arrière-plan)."""
