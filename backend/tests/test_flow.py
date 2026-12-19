@@ -485,6 +485,15 @@ def test_gpu_released_during_training():
         flag.unlink()
 
 
+def test_current_lexicon():
+    """Lexique courant (google/smol) : avant les mots rares du Wiktionnaire, après l'usage vérifié."""
+    from app.services.lexicon import lexicon
+    from app.services.vocab_lua import vocab_lua
+    assert lexicon.reverse("hôtel")[0] == "hotele"          # et non « lingomba » (église)
+    assert lexicon.reverse("église")[0] == "lingomba"
+    assert vocab_lua.reverse("ordinateur")[0] == "ordinatere"
+
+
 def test_course_lessons():
     """Phrases des cours audio : réponse directe, formes françaises, mots tshiluba conjugués."""
     from app.services.basics import basic_reply
@@ -621,6 +630,7 @@ if __name__ == "__main__":
     test_style_examples_by_language()
     test_no_invented_words()
     test_no_language_mix()
+    test_current_lexicon()
     test_course_lessons()
     test_learning_games()
     test_gpu_released_during_training()
