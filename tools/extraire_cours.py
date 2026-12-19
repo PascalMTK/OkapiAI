@@ -7,7 +7,8 @@ correction, relancer cet outil. Il écrit :
   dataset/knowledge/phrases_cours_ln.jsonl       lingala, lu par backend/app/services/parallels.py
   dataset/sources/tshiluba/cours_lua.jsonl       tshiluba, lu par backend/app/services/vocab_lua.py
   dataset/knowledge/tetela_cours.jsonl           tetela : gardé pour plus tard, pas une langue du site
-et remplit les textes des clips concernés. Les clips gardent « needs_review » : ces textes viennent d'une
+et remplit les textes des clips concernés. Un clip validé par un locuteur (tools/review_server.py) l'emporte sur le
+.tsv et n'est jamais modifié ; un clip qu'il a rejeté retire la phrase. Les autres clips gardent « needs_review » : ces textes viennent d'une
 reconnaissance automatique corrigée par une IA, sans locuteur natif : ils ne servent pas à entraîner les voix.
 """
 import json
@@ -41,13 +42,35 @@ def read_pairs(text: str) -> list[dict]:
     return rows
 
 
+def load_clips(course: str) -> list[dict]:
+    text = (CLIPS / course / "metadata.jsonl").read_text(encoding="utf-8")
+    return [json.loads(x) for x in text.splitlines() if x.strip()]
+
+
+def apply_reviews(rows: list[dict], clips: dict[str, list[dict]]) -> list[dict]:
+    """Phrases finales : la version du locuteur quand le clip est validé, sans celles qu'il a rejetées."""
+    out = []
+    for r in rows:
+        if r["clip"] > len(clips[r["cours"]]):
+            raise ValueError(f"{r['cours']} : le clip {r['clip']} n'existe pas ({len(clips[r['cours']])} clips)")
+        c = clips[r["cours"]][r["clip"] - 1] if r["clip"] else None
+        if c is None or c.get("needs_review", True):
+            out.append({**r, "needs_review": True})
+        elif c["lang"] not in ("rejet", "fr"):
+            nat = c.get(FIELD[r["lang"]]) or r["nat"]
+            out.append({**r, "fr": c.get("francais") or r["fr"], "nat": nat, "needs_review": False})
+    return out
+
+
 def write(path: Path, rows: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n")
 
 
 def main() -> None:
-    rows = read_pairs(TSV.read_text(encoding="utf-8"))
+    pairs = read_pairs(TSV.read_text(encoding="utf-8"))
+    clips = {c: load_clips(c) for c in dict.fromkeys(r["cours"] for r in pairs)}
+    rows = apply_reviews(pairs, clips)
     for lang, path in OUT.items():
         seen, out = set(), []
         for r in (r for r in rows if r["lang"] == lang):
@@ -55,19 +78,18 @@ def main() -> None:
                 continue
             seen.add((r["fr"].lower(), r["nat"].lower()))
             out.append({"fr": r["fr"], lang: r["nat"], "source": r["cours"], "clip": r["clip"] or None,
-                        "needs_review": True})
+                        "needs_review": r["needs_review"]})
         write(path, out)
-        print(f"{path.relative_to(ROOT)} : {len(out)} phrases")
-    for course in dict.fromkeys(r["cours"] for r in rows):
-        meta = CLIPS / course / "metadata.jsonl"
-        clips = [json.loads(x) for x in meta.read_text(encoding="utf-8").splitlines() if x.strip()]
-        for c in clips:                        # repart de zéro : un clip retiré du .tsv redevient vide
-            c["francais"] = c[FIELD[c["lang"]]] = ""
-        for r in (r for r in rows if r["cours"] == course and r["clip"]):
-            if r["clip"] > len(clips):
-                raise ValueError(f"{course} : le clip {r['clip']} n'existe pas ({len(clips)} clips)")
-            clips[r["clip"] - 1].update({"francais": r["fr"], FIELD[r["lang"]]: r["nat"]})
-        write(meta, clips)
+        print(f"{path.relative_to(ROOT)} : {len(out)} phrases, dont {sum(not r['needs_review'] for r in out)} relues")
+    for course, items in clips.items():
+        field = FIELD[course.split("-")[1]]
+        for c in items:                        # repart de zéro : un clip retiré du .tsv redevient vide
+            if c.get("needs_review", True):
+                c["francais"] = c[field] = ""
+        for r in pairs:
+            if r["cours"] == course and r["clip"] and items[r["clip"] - 1].get("needs_review", True):
+                items[r["clip"] - 1].update({"francais": r["fr"], field: r["nat"]})
+        write(CLIPS / course / "metadata.jsonl", items)
 
 
 if __name__ == "__main__":

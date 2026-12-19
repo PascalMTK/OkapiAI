@@ -35,6 +35,7 @@
   <select id="video"></select>
   <select id="filter"></select>
   <label style="margin:0"><input type="checkbox" id="todo" checked> à revoir seulement</label>
+  <label style="margin:0"><input type="checkbox" id="cours"> phrases des cours seulement</label>
   <span id="stats"></span>
 </header>
 <main id="list"></main>
@@ -74,7 +75,8 @@ async function loadClips() {
 }
 function render() {
   const f = $("#filter").value, todo = $("#todo").checked;
-  const shown = rows.filter(r => (f === "all" || f.split(",").includes(r.lang || "fr")) && (!todo || r.needs_review));
+  const shown = rows.filter(r => (f === "all" || f.split(",").includes(r.lang || "fr")) && (!todo || r.needs_review)
+    && (!$("#cours").checked || (r.francais && (r.lingala || r.tshiluba))));
   const done = rows.filter(r => !r.needs_review).length;
   $("#stats").textContent = `${shown.length} affichés · ${done}/${rows.length} validés`;
   if (isLua()) return renderLua(shown);
@@ -144,7 +146,7 @@ async function save(el, skip) {
 document.addEventListener("keydown", e => {
   if (e.ctrlKey && e.code === "Space" && current) { e.preventDefault(); const a = current.querySelector("audio"); a.currentTime = 0; a.play(); }
 });
-$("#langue").onchange = fillVideos; $("#video").onchange = loadClips; $("#filter").onchange = render; $("#todo").onchange = render;
+$("#langue").onchange = fillVideos; $("#video").onchange = loadClips; $("#filter").onchange = render; $("#todo").onchange = render; $("#cours").onchange = render;
 loadVideos();
 </script>
 </body>
