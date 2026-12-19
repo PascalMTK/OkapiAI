@@ -633,7 +633,7 @@ def test_kikongo_readings():
             return c.post("/api/lectures", headers=who, files={"audio": ("x.wav", data, "audio/wav")},
                           data={"lang": "kg", "key": s["key"], "consent": "true", **form})
         assert send(s1, wav(), consent="false").status_code == 400
-        for broken in (wav(0.3), wav(13), wav(level=0.01), wav(level=3), wav(rate=8000), b"pas un wav"):
+        for broken in (wav(0.3), wav(13), wav(level=0.01), wav(level=3), wav(rate=8000), b"pas un son"):
             assert send(s1, broken).status_code == 422
         assert list(LECTURES_DIR.iterdir()) == []             # rien n'est gardé d'un refus
         r = send(s1, wav(), voice_consent="true")
@@ -645,7 +645,12 @@ def test_kikongo_readings():
         assert not left & {s1["key"], s2["key"], s3["key"]}
         assert len(c.get("/api/lectures/mine", headers=a).json()) == 2
         rid = r.json()["id"]
-        assert c.get(f"/api/lectures/{rid}/audio", headers=a).content == wav()
+        # gardé en FLAC : même son, échantillon par échantillon, mais plus petit
+        import soundfile as sf
+        kept = c.get(f"/api/lectures/{rid}/audio", headers=a).content
+        assert kept[:4] == b"fLaC" and len(kept) < len(wav()) / 2
+        assert (sf.read(io.BytesIO(kept), dtype="int16")[0] == sf.read(io.BytesIO(wav()), dtype="int16")[0]).all()
+        assert send(s1, kept, who=b).status_code == 200 and send(s2, kept[:len(kept) // 2], who=b).status_code == 422
         assert c.get(f"/api/lectures/{rid}/audio", headers=b).status_code == 404
         assert c.delete(f"/api/lectures/{rid}", headers=b).status_code == 404
         # l'entraînement de la voix ne prend que les phrases autorisées pour cela
@@ -653,7 +658,9 @@ def test_kikongo_readings():
         assert [t for _, t in files] == [s1["text"]] and files[0][0].exists()
         assert train_voice.lectures_of("kikongo-lecteur_b") == []
         assert c.delete(f"/api/lectures/{rid}", headers=a).json()["progress"]["count"] == 1
-        assert len(list(LECTURES_DIR.iterdir())) == 1
+        assert len(list(LECTURES_DIR.iterdir())) == 2
+        for page in ("/connexion", "/inscription"):
+            assert 'id="form"' in c.get(page).text
         assert "Prêtez votre voix" in c.get("/enregistrer.html").text
 
 

@@ -21,16 +21,14 @@
     .soft { color:var(--soft); font-size:14px; }
     .phrase { font-size:clamp(24px, 5.5vw, 34px); line-height:1.3; font-weight:700; margin:0 0 8px; text-wrap:balance; overflow-wrap:anywhere; }
     .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-    button { font:inherit; font-weight:600; border-radius:12px; padding:11px 18px; min-height:46px; border:1px solid var(--line); background:transparent; color:var(--text); cursor:pointer; }
+    button, .btn { text-decoration:none; font:inherit; font-weight:600; border-radius:12px; padding:11px 18px; min-height:46px; border:1px solid var(--line); background:transparent; color:var(--text); cursor:pointer; }
     button:disabled { opacity:.45; cursor:not-allowed; }
     button:focus-visible, input:focus-visible, a:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
     .main { background:#0057c2; border-color:#0057c2; color:#fff; }
     .rec { background:#ce1021; border-color:#ce1021; color:#fff; min-width:210px; }
     .link { border:0; padding:8px 4px; color:var(--soft); text-decoration:underline; font-weight:500; }
-    input[type=text], input[type=password] { font:inherit; width:100%; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
     label.check { display:flex; gap:10px; align-items:flex-start; margin:0 0 12px; }
     label.check input { width:20px; height:20px; margin-top:2px; flex:none; }
-    label.field { display:block; margin:0 0 12px; font-weight:600; font-size:14px; }
     .bar { height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
     .bar i { display:block; height:100%; width:0; background:var(--blue); }
     .level i { background:var(--ok); }
@@ -53,17 +51,11 @@
 
   <p id="blocked" class="card" hidden></p>
 
-  <form id="login" class="card" hidden>
+  <section id="login" class="card" hidden>
     <h2>Votre compte</h2>
     <p class="soft">Un compte par personne : OkapiAI doit savoir quelles phrases viennent de la même voix.</p>
-    <label class="field">Nom d'utilisateur <input type="text" name="username" required minlength="3" maxlength="64" autocomplete="username"></label>
-    <label class="field">Mot de passe <input type="password" name="password" required minlength="6" maxlength="128" autocomplete="current-password"></label>
-    <div class="row">
-      <button class="main" value="login">Se connecter</button>
-      <button value="register">Créer mon compte</button>
-    </div>
-    <p id="login-msg" class="msg bad" role="alert"></p>
-  </form>
+    <p class="row"><a class="btn main" href="/inscription?suite=/enregistrer.html">Créer mon compte</a> <a class="btn" href="/connexion?suite=/enregistrer.html">Se connecter</a></p>
+  </section>
 
   <section id="consent" class="card" hidden>
     <h2>Avant de commencer</h2>
@@ -107,18 +99,18 @@
   </section>
 </main>
 
+<script src="/flac.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const LANG = "kg", GOAL_S = 3600, MAX_S = 12, MIN_S = 0.8;
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* sans importance */ } } };
-let token = store.get("okapi_token"), queue = [], current = null, wav = null, busy = false, skipped = new Set(), shown = 10;
+let token = store.get("okapi_token"), queue = [], current = null, take = null, busy = false, skipped = new Set(), shown = 10;
 document.documentElement.classList.toggle("dark", store.get("okapi_theme") === "dark");
 
-async function api(path, { method = "GET", form, json } = {}) {
+async function api(path, { method = "GET", form } = {}) {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  if (json) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { method, headers, body: json ? JSON.stringify(json) : form });
-  if (res.status === 401 && !path.startsWith("/api/auth/")) { show("login"); throw new Error("Veuillez vous reconnecter."); }
+  const res = await fetch(path, { method, headers, body: form });
+  if (res.status === 401) { show("login"); throw new Error("Veuillez vous reconnecter."); }
   if (!res.ok) {
     const d = (await res.json().catch(() => ({}))).detail;
     throw Object.assign(new Error(typeof d === "string" ? d : "Vérifiez les champs et réessayez."), { status: res.status });
@@ -132,7 +124,7 @@ function show(name) {
 }
 function say(text, cls = "") { $("#msg").textContent = text; $("#msg").className = "msg " + cls; }
 
-// ---------- Micro : son brut (sans filtre du navigateur), en WAV 16 bits mono ----------
+// ---------- Micro : son brut (sans filtre du navigateur), compressé sans perte (flac.js) ----------
 const WORKLET = `registerProcessor("grab", class extends AudioWorkletProcessor {
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; } });`;
 const mic = { ctx: null, stream: null, on: false, starting: false, chunks: [], n: 0 };
@@ -155,25 +147,20 @@ async function openMic() {
   mic.ctx.createMediaStreamSource(mic.stream).connect(node);
 }
 function encode() {
-  const rate = mic.ctx.sampleRate, v = new DataView(new ArrayBuffer(44 + mic.n * 2));
-  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-  str(0, "RIFF"); v.setUint32(4, 36 + mic.n * 2, true); str(8, "WAVEfmt ");
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  str(36, "data"); v.setUint32(40, mic.n * 2, true);
-  let o = 44, peak = 0, clipped = 0;
+  const rate = mic.ctx.sampleRate, pcm = new Int16Array(mic.n);
+  let o = 0, peak = 0, clipped = 0;
   for (const c of mic.chunks) for (const x of c) {
     const a = Math.abs(x); if (a > peak) peak = a; if (a >= 0.998) clipped++;
-    v.setInt16(o, Math.max(-1, Math.min(1, x)) * 32767, true); o += 2;
+    pcm[o++] = Math.round(Math.max(-1, Math.min(1, x)) * 32767);
   }
-  return { blob: new Blob([v], { type: "audio/wav" }), seconds: mic.n / rate, peak, clipped: clipped / Math.max(1, mic.n) };
+  return { blob: new Blob([encodeFlac(pcm, rate)], { type: "audio/flac" }), seconds: mic.n / rate, peak, clipped: clipped / Math.max(1, mic.n) };
 }
 async function startRec() {
   if (mic.starting || busy || !current) return;
   mic.starting = true;
   try { await openMic(); } catch { mic.starting = false; return say("Micro inaccessible : autorisez-le dans votre navigateur.", "bad"); }
   mic.starting = false; mic.chunks = []; mic.n = 0; mic.on = true;
-  setWav(null);
+  setTake(null);
   $("#rec").textContent = "Arrêter";
   $("#skip").disabled = $("#flag").disabled = true;
   say("Parlez, OkapiAI vous écoute…");
@@ -188,16 +175,16 @@ function stopRec() {
   const bad = r.seconds < MIN_S ? "Trop court : lisez la phrase entière."
     : r.peak < 0.05 ? "On vous entend à peine : rapprochez-vous du micro."
     : r.clipped > 0.001 ? "Le son sature : éloignez-vous un peu du micro." : "";
-  setWav(r.blob, !bad);
+  setTake(r.blob, !bad);
   say(bad || "Réécoutez si vous le souhaitez, puis gardez.", bad ? "bad" : "good");
 }
-function setWav(blob, good = false) {
+function setTake(blob, good = false) {
   const p = $("#player");
   if (p.src) URL.revokeObjectURL(p.src);
   p.hidden = !blob;
   if (blob) p.src = URL.createObjectURL(blob); else p.removeAttribute("src");
-  wav = good ? blob : null;
-  $("#save").disabled = !wav;
+  take = good ? blob : null;
+  $("#save").disabled = !take;
 }
 
 // ---------- Phrases ----------
@@ -209,7 +196,7 @@ async function advance() {
     if (!queue.length && skipped.size) { skipped.clear(); queue = r.sentences; }   // tout passé : on repropose
   }
   current = queue.shift() || null;
-  setWav(null);
+  setTake(null);
   $("#rec").textContent = "Enregistrer";
   $("#rec").disabled = $("#skip").disabled = $("#flag").disabled = !current;
   $("#phrase").textContent = current ? current.text : "Vous avez lu toutes les phrases. Merci beaucoup !";
@@ -246,14 +233,14 @@ async function act(run) {            // une seule action à la fois
   busy = true;
   try { await run(); } catch (e) { say(e.message, "bad"); } finally { busy = false; }
 }
-const save = () => wav && act(async () => {
+const save = () => take && act(async () => {
   $("#save").disabled = true;
   try {
     const f = form({ lang: LANG, key: current.key, consent: true, voice_consent: $("#ok-voice").checked });
-    f.append("audio", wav, "lecture.wav");
+    f.append("audio", take, "lecture.flac");
     progress((await api("/api/lectures", { method: "POST", form: f })).progress);
   } catch (e) {
-    if (e.status !== 409) { $("#save").disabled = !wav; throw e; }   // 409 : déjà lue, on avance
+    if (e.status !== 409) { $("#save").disabled = !take; throw e; }   // 409 : déjà lue, on avance
   }
   await advance();
   say("Enregistré. Phrase suivante.", "good");
@@ -274,20 +261,9 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => { if (e.code === "Space" && ["rec", "save"].includes(e.target.id)) e.preventDefault(); });
 
 // ---------- Compte et accord ----------
-$("#login").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = new FormData(e.target), how = e.submitter?.value || "login";
-  try {
-    const r = await api(`/api/auth/${how}`, { method: "POST", json: { username: f.get("username").trim(), password: f.get("password") } });
-    token = r.token; $("#who").textContent = r.user.username; shown = 10; store.set("okapi_token", token);
-    queue = []; skipped.clear();
-    $("#ok-hearing").checked = $("#ok-voice").checked = false; $("#start").disabled = true;
-    $("#login-msg").textContent = ""; e.target.reset(); show("consent");
-  } catch (err) { $("#login-msg").textContent = err.message; }
-});
 $("#ok-hearing").onchange = (e) => { $("#start").disabled = !e.target.checked; };
 $("#all").onclick = () => act(async () => { shown = 2000; await loadMine(); });
-$("#switch").onclick = () => { token = null; store.set("okapi_token", ""); show("login"); };
+$("#switch").onclick = () => { store.set("okapi_token", ""); store.set("okapi_user", ""); location.href = "/connexion?suite=/enregistrer.html"; };
 $("#start").onclick = () => act(async () => { show("reader"); await advance(); await loadMine(); });
 
 (async () => {
