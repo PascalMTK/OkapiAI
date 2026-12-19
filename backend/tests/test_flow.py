@@ -339,7 +339,7 @@ def test_voice_live_conversation():
 
 
 def test_free_ai_relay():
-    """Gemini atteint sa limite gratuite (429) -> OkapiAI passe à Groq ; puis Gemini est mis de côté."""
+    """Gemini atteint sa limite gratuite (429) -> 2e modèle Gemini -> Groq ; puis Gemini est mis de côté."""
     import json as _json
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -356,7 +356,7 @@ def test_free_ai_relay():
             body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             service = self.path.split("/")[1]
             calls.append((service, self.headers["Authorization"], body["model"]))
-            if service == "gemini":
+            if service.startswith("gemini"):
                 self.send_response(429)
                 self.end_headers()
                 self.wfile.write(b'{"error": "quota"}')
@@ -373,21 +373,22 @@ def test_free_ai_relay():
     port = server.server_address[1]
     env = {"GEMINI_API_KEY": "g-key", "GROQ_API_KEY": "q-key",
            "OKAPI_GEMINI_BASE_URL": f"http://127.0.0.1:{port}/gemini",
+           "OKAPI_GEMINI_BACKUP_BASE_URL": f"http://127.0.0.1:{port}/gemini-secours",
            "OKAPI_GROQ_BASE_URL": f"http://127.0.0.1:{port}/groq",
            "OKAPI_LLM_PROVIDERS": "gemini,groq", "OKAPI_LLM_ENABLED": "1"}
     old = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:
         chain = llm.LLMChain()
-        assert chain.names() == ["Gemini", "Groq"]
+        assert chain.names() == ["Gemini", "Gemini (secours)", "Groq"]
         r = chain.reply("ln", "Ozali malamu?", [], [])
         assert r == {"reply": "Nazali malamu, bongo yo?", "reply_fr": "Je vais bien, et toi ?"}
         assert chain.last_provider == "Groq"
-        assert [c[0] for c in calls] == ["gemini", "groq"]
-        assert calls[0][1] == "Bearer g-key" and calls[1][2] == "openai/gpt-oss-120b"
+        assert [c[0] for c in calls] == ["gemini", "gemini-secours", "groq"]
+        assert calls[0][1] == "Bearer g-key" and calls[2][2] == "openai/gpt-oss-120b"
         # Gemini limité : il est mis de côté, le message suivant va directement à Groq
         chain.reply("ln", "Sango nini?", [], [])
-        assert [c[0] for c in calls] == ["gemini", "groq", "groq"]
+        assert [c[0] for c in calls] == ["gemini", "gemini-secours", "groq", "groq"]
         # aucune clé -> aucune IA
         for k in ("GEMINI_API_KEY", "GROQ_API_KEY"):
             os.environ.pop(k)
