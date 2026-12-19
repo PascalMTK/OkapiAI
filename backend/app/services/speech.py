@@ -1,9 +1,8 @@
 """Reconnaissance vocale (voix -> texte).
 
 Moteur principal : Meta MMS (facebook/mms-1b-all, wav2vec2 + adaptateurs par langue),
-qui reconnaît le lingala, le swahili et le français. Le kikongo et le tshiluba n'ont pas
-encore de modèle public : l'utilisateur tape ce qu'il a dit, et ces enregistrements
-serviront à entraîner un modèle dédié.
+qui reconnaît le lingala, le swahili et le français. Le kikongo n'a pas de modèle public :
+l'adaptateur lingala le transcrit, puis son vocabulaire corrige (voir MMS_LANGS).
 
 Tshiluba : MMS ne le couvre pas ; on utilise abdouaziiz/tshiluba (Whisper small affiné sur
 7 800 phrases tshiluba, 15 % de mots faux, Apache-2.0), copié dans backend/models/whisper-tshiluba.
@@ -51,7 +50,10 @@ def _known_lingala(lang: str, text: str) -> bool:
     except Exception:
         return False
 _LN_ADAPTER = _LOCAL_MMS.parent / "mms-lin-affine" / "adapter.lin.safetensors"
-MMS_LANGS = {"ln": "lin", "sw": "swh", "fr": "fra"}
+# Kikongo : MMS n'a pas de modèle pour lui. L'adaptateur lingala écrit les mêmes sons bantous,
+# dans sa version d'origine : celle affinée sur le lingala « lingalise » (beto ta monana -> totamona).
+# Le vocabulaire kikongo corrige ensuite la transcription (hearing.py).
+MMS_LANGS = {"ln": "lin", "sw": "swh", "fr": "fra", "kg": "lin-origine"}
 WHISPER_LANGS = {"fr": "fr", "sw": "sw", "ln": "ln"}
 WHISPER_SIZE = os.getenv("OKAPI_WHISPER_MODEL", "small")
 SAMPLE_RATE = 16000
@@ -127,16 +129,17 @@ class MMSRecognizer:
             log.info("%s déplacé sur %s", type(self).__name__, device)
 
     def _use(self, code: str):
-        if self._adapter != code:
+        fine, code = code == "lin", code.removesuffix("-origine")
+        if self._adapter != (code, fine):
             self._proc.tokenizer.set_target_lang(code)
             self._model.load_adapter(code)
-            if code == "lin" and _LN_ADAPTER.is_file() and os.getenv("OKAPI_ASR_LN_ADAPTER", "on") != "off":
+            if fine and _LN_ADAPTER.is_file() and os.getenv("OKAPI_ASR_LN_ADAPTER", "on") != "off":
                 # adaptateur lingala affiné sur LRSC (tools/train_asr.py train)
                 from safetensors.torch import load_file
                 state = load_file(str(_LN_ADAPTER))
                 self._model.load_state_dict({k: v.to(self._device, self._model.dtype) for k, v in state.items()},
                                             strict=False)
-            self._adapter = code
+            self._adapter = (code, fine)
 
     def _run(self, audio, code: str) -> tuple[str, float]:
         """(texte, confiance moyenne) pour un adaptateur de langue."""
