@@ -5,6 +5,8 @@ Usage: python tools/review_server.py [--port 8766]   then open http://localhost:
 Saves straight into dataset/clips/<id>/metadata.jsonl (fields lingala / tshiluba, francais,
 lang, needs_review). Only listens on localhost. Tshiluba videos (tools/cut_lua_videos.py) have
 lang "lua" and a pre-transcription in asr_lua.
+Phrases des cours audio (clips local-*, déjà remplies) : après chaque validation, les phrases utilisées par le
+site sont régénérées (tools/extraire_cours.py) ; relancer le site pour qu'il les lise.
 """
 import argparse
 import json
@@ -12,6 +14,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import extraire_cours
 from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +44,8 @@ def titles():
             rows = read_rows(d.name)
         except (OSError, ValueError):
             continue
-        langue = "lua" if rows and "asr_lua" in rows[0] else "ln"
+        # tetela (tll) : pas encore proposé à la relecture
+        langue = "tll" if "-tll-" in d.name else "lua" if rows and "asr_lua" in rows[0] else "ln"
         out.append({"id": d.name, "title": t.read_text(encoding="utf-8").strip() if t.exists() else d.name,
                     "langue": langue, "total": len(rows), "done": sum(not r.get("needs_review") for r in rows)})
     # « LECON 2 » avant « LECON 10 »
@@ -89,6 +93,8 @@ class H(BaseHTTPRequestHandler):
             else:
                 return self.send(404, {"error": "clip not found"})
             meta_path(vid).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+            if vid.startswith("local-"):
+                extraire_cours.main()
         self.send(200, {"ok": True})
 
     def log_message(self, *a):
