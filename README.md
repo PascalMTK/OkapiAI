@@ -357,7 +357,7 @@ cd backend
 python tests/test_flow.py
 ```
 
-Les tests couvrent le circuit complet : seuil des 10 contributeurs, anti-spam, validation admin, traduction dans les deux sens, contributions vocales, droits d'accès aux audios et conversation. L'IA y est simulée, donc aucun appel réseau n'est fait.
+Les tests couvrent le circuit complet : seuil des 10 contributeurs, anti-spam, validation admin, traduction dans les deux sens, contributions vocales, droits d'accès aux audios et conversation. L'IA y est simulée, donc aucun appel réseau n'est fait. GitHub les lance à chaque pull request (`.github/workflows/tests.yml`).
 
 ## 🗺️ Feuille de route
 
