@@ -56,11 +56,11 @@ async def add(lang: str = Form(...), key: str = Form(...), consent: bool = Form(
     if len(data) > MAX_AUDIO_BYTES:
         raise HTTPException(413, "Fichier audio trop volumineux (max 10 Mo)")
     try:
-        seconds = lectures.check_wav(data)
+        flac, seconds = lectures.check_audio(data)
     except lectures.BadRecording as exc:
         raise HTTPException(422, str(exc))
-    name = f"{uuid.uuid4().hex}.wav"
-    (LECTURES_DIR / name).write_bytes(data)
+    name = f"{uuid.uuid4().hex}.flac"
+    (LECTURES_DIR / name).write_bytes(flac)
     row = Lecture(user_id=user.id, lang=lang, sentence_key=key, text=s["text"], audio_path=name,
                   seconds=seconds, voice_consent=voice_consent)
     db.add(row)
@@ -99,7 +99,7 @@ def audio_of(lecture_id: int, user: User = Depends(get_current_user), db: Sessio
     r = _mine(db, user, lecture_id)
     if not r.audio_path or not (LECTURES_DIR / r.audio_path).exists():
         raise HTTPException(404, "Audio introuvable")
-    return FileResponse(LECTURES_DIR / r.audio_path, media_type="audio/wav")
+    return FileResponse(LECTURES_DIR / r.audio_path, media_type="audio/flac")
 
 
 @router.delete("/{lecture_id}")

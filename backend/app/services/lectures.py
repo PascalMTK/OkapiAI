@@ -7,10 +7,10 @@ propre ordre, pour que plusieurs lecteurs couvrent plus de phrases différentes.
 import hashlib
 import io
 import re
-import sys
 import threading
-import wave
-from array import array
+
+import numpy as np
+import soundfile as sf
 
 from ..config import DATASET_DIR
 from .lexicon import key
@@ -53,26 +53,29 @@ def next_for(lang: str, user_id: int, done: set[str], n: int = 5) -> list[dict]:
     return sorted(todo, key=lambda s: hashlib.sha1(f"{user_id}:{s['key']}".encode()).digest())[:n]
 
 
-def check_wav(data: bytes) -> float:
-    """Durée en secondes d'un WAV 16 bits mono correct ; BadRecording sinon."""
+def check_audio(data: bytes) -> tuple[bytes, float]:
+    """(FLAC, durée en secondes) d'un enregistrement FLAC ou WAV correct ; BadRecording sinon.
+
+    Le FLAC est recompressé au maximum, SANS PERTE : mêmes échantillons, environ 3 fois moins de place."""
     try:
-        with wave.open(io.BytesIO(data)) as w:
-            if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() < MIN_RATE:
-                raise BadRecording("Format audio inattendu : WAV 16 bits mono, 16 kHz au moins.")
-            rate, raw = w.getframerate(), w.readframes(w.getnframes())
-    except (wave.Error, EOFError):
+        with sf.SoundFile(io.BytesIO(data)) as f:
+            rate, frames = f.samplerate, f.frames
+            if f.format not in ("FLAC", "WAV") or f.subtype != "PCM_16" or f.channels != 1 or rate < MIN_RATE:
+                raise BadRecording("Format audio inattendu : FLAC ou WAV 16 bits mono, 16 kHz au moins.")
+            if frames > MAX_S * rate:           # avant de décompresser
+                raise BadRecording("Enregistrement trop long : 12 secondes au maximum.")
+            samples = f.read(int(MAX_S * rate) + 1, dtype="int16")
+    except sf.SoundFileError:
         raise BadRecording("Fichier audio illisible.")
-    samples = array("h")
-    samples.frombytes(raw[:len(raw) // 2 * 2])
-    if sys.byteorder == "big":
-        samples.byteswap()
-    seconds = len(samples) / rate
-    if seconds < MIN_S:
+    if len(samples) < MIN_S * rate:
         raise BadRecording("Enregistrement trop court : lisez la phrase entière.")
-    if seconds > MAX_S:
-        raise BadRecording("Enregistrement trop long : 12 secondes au maximum.")
-    if max(max(samples), -min(samples)) / 32768 < MIN_PEAK:
+    if len(samples) != frames:
+        raise BadRecording("Fichier audio incomplet : réessayez.")
+    level = np.abs(samples.astype(np.int32))
+    if level.max() / 32768 < MIN_PEAK:
         raise BadRecording("On vous entend à peine : rapprochez-vous du micro.")
-    if sum(1 for s in samples if abs(s) >= 32700) > CLIP_SHARE * len(samples):
+    if (level >= 32700).mean() > CLIP_SHARE:
         raise BadRecording("Le son sature : éloignez-vous un peu du micro.")
-    return seconds
+    out = io.BytesIO()
+    sf.write(out, samples, rate, format="FLAC", subtype="PCM_16", compression_level=1.0)
+    return out.getvalue(), len(samples) / rate

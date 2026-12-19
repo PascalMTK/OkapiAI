@@ -3,6 +3,7 @@ uvicorn[standard]>=0.30
 sqlalchemy>=2.0.36
 python-multipart>=0.0.9
 pyjwt>=2.9
+soundfile>=0.13   # enregistrements en FLAC (sans perte)
 
 # Optionnel : conversation IA en langue nationale (Claude)
 # anthropic>=1.0

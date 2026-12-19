@@ -163,4 +163,11 @@ def admin_page():
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
+@app.get("/connexion", include_in_schema=False)
+@app.get("/inscription", include_in_schema=False)
+def account_page():
+    """Une seule page : elle s'adapte à son adresse."""
+    return FileResponse(FRONTEND_DIR / "compte.html")
+
+
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
