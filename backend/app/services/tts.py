@@ -167,11 +167,38 @@ class Synthesizer:
         self._remote_state[lang] = (ok, now if ok else now - 25)
         return ok
 
+    def _mms_remote_voice(self, lang: str) -> Optional[str]:
+        """Voix MMS du serveur distant (tools/asr_space, annoncé par le notebook Kaggle) pour `lang`,
+        si elle y est chargée. Le tshiluba et le kikongo sont lus par la voix lingala, comme en local.
+        (Vérifié au plus une fois toutes les 30 s.)"""
+        import time
+        import urllib.request
+        from . import speech
+        if not ENABLED or lang not in VOICES or not speech.ASR_URL:
+            return None
+        voice = "ln" if VOICES[lang] == VOICES["ln"] else lang
+        now = time.monotonic()
+        cached = self._remote_state.get("@mms")
+        if not (cached and cached[2] == speech.ASR_URL and now - cached[1] < 30):
+            try:
+                req = urllib.request.Request(f"{speech.ASR_URL}/health",
+                                             headers={"X-Okapi-Token": speech.ASR_TOKEN} if speech.ASR_TOKEN else {})
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    voices = tuple(json.loads(r.read() or b"{}").get("tts") or ())
+            except Exception:
+                voices = ()
+            # re-vérifiée vite tant qu'aucune voix n'est prête (serveur qui démarre), puis toutes les 30 s
+            cached = (voices, now if voices else now - 25, speech.ASR_URL)
+            self._remote_state["@mms"] = cached
+        return voice if voice in cached[0] else None
+
     def engine(self, lang: str) -> Optional[str]:
-        """Nom de la voix utilisée pour `lang` (externe affinée ou MMS)."""
+        """Nom de la voix utilisée pour `lang` (externe affinée, MMS local ou MMS du serveur distant)."""
         if self._remote_ok(lang):
             return "remote"
-        return "mms" if self._mms_supports(lang) else None
+        if self._mms_supports(lang):
+            return "mms"
+        return "mms-remote" if self._mms_remote_voice(lang) else None
 
     def supports(self, lang: str) -> bool:
         return ENABLED and self.engine(lang) is not None
@@ -218,9 +245,9 @@ class Synthesizer:
     def warmup(self) -> None:
         """Charge les voix disponibles à l'avance (appelé au démarrage, en arrière-plan), et fait un
         premier calcul avec chacune : sur la carte graphique, le tout premier est très lent (~10 s)."""
-        import torch
         for lang in VOICES:
             if self._mms_supports(lang):
+                import torch   # ici seulement : sans voix locale (voix distante), PyTorch peut manquer
                 with self._lock:
                     try:
                         tok, model = self._voice(lang)
@@ -276,6 +303,35 @@ class Synthesizer:
         tmp.replace(path)
         return path
 
+    def _synthesize_mms_remote(self, text: str, lang: str) -> Optional[Path]:
+        """Voix MMS calculée par le serveur distant : le texte est préparé ici (mêmes règles que la
+        voix locale), le serveur ne fait que la synthèse. Même cache que la voix MMS locale."""
+        import urllib.request
+        from . import speech
+        path = self.path_for(text, lang, "mmsr")
+        if path.exists():
+            return path
+        voice = self._mms_remote_voice(lang)
+        parts = sentences(speakable_fr(text) if lang == "fr" else speakable(text))
+        if not voice or not parts:
+            return None
+        body = json.dumps({"sentences": parts, "lead": LEAD_S, "pause": PAUSE_S}).encode("utf-8")
+        headers = {"Content-Type": "application/json",
+                   **({"X-Okapi-Token": speech.ASR_TOKEN} if speech.ASR_TOKEN else {})}
+        try:
+            req = urllib.request.Request(f"{speech.ASR_URL}/tts/{voice}", data=body, method="POST", headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+        except Exception as exc:
+            log.warning("Voix distante %s indisponible : %s", lang, exc)
+            self._remote_state.pop("@mms", None)
+            return None
+        TTS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        return path
+
     def synthesize(self, text: str, lang: str, voice: Optional[str] = None) -> Optional[Path]:
         """Fichier WAV de `text` prononcé dans `lang`, ou None si impossible.
         `voice` (texte français seulement) : la voix de la langue nationale de la conversation dit
@@ -296,6 +352,8 @@ class Synthesizer:
             path = self._synthesize_remote(text, lang)
             if path is not None or not self._mms_supports(lang):
                 return path
+        if self.engine(lang) == "mms-remote":
+            return self._synthesize_mms_remote(text, lang)
         path = self.path_for(text, lang)
         if path.exists():
             return path

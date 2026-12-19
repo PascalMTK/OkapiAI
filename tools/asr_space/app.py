@@ -4,10 +4,14 @@ Même logique que backend/app/services/speech.py, mais sur la machine du Space :
   - MMS (facebook/mms-1b-all) avec les adaptateurs lin / swh / fra ;
   - tshiluba : abdouaziiz/tshiluba (Whisper small affiné, balise de langue « fr »).
 
+Synthèse vocale (voix d'OkapiAI) : voix Meta MMS-TTS (VITS) lingala, swahili et français.
+
 API (protégée par l'en-tête X-Okapi-Token si le secret OKAPI_ASR_TOKEN est défini) :
-  GET  /health                       -> {"langs": [...], "loaded": bool}
+  GET  /health                       -> {"langs": [...], "loaded": bool, "tts": [...]}
   POST /transcribe?lang=ln           corps : PCM int16 mono 16 kHz (application/octet-stream)
                                      -> {"text": "...", "conf": 0.87}
+  POST /tts/ln                       corps JSON {"sentences": [...], "lead": 0.15, "pause": 0.35}
+                                     -> WAV mono 16 bits (phrases déjà préparées par OkapiAI)
 
 OkapiAI décode l'audio du navigateur lui-même (ffmpeg) et envoie du PCM brut : le Space
 n'a pas besoin de ffmpeg et chaque requête reste légère (32 Ko par seconde de parole).
@@ -18,9 +22,13 @@ import threading
 
 import numpy as np
 import torch
+import io
+import wave
+
 from fastapi import FastAPI, Header, HTTPException, Request
-from transformers import (AutoProcessor, Wav2Vec2ForCTC, WhisperForConditionalGeneration,
-                          WhisperProcessor)
+from fastapi.responses import Response
+from transformers import (AutoProcessor, AutoTokenizer, VitsModel, Wav2Vec2ForCTC,
+                          WhisperForConditionalGeneration, WhisperProcessor)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("okapi-asr")
@@ -31,6 +39,9 @@ MMS_MODEL = os.getenv("OKAPI_ASR_MODEL", "facebook/mms-1b-all")
 LUA_MODEL = os.getenv("OKAPI_ASR_LUA_MODEL", "abdouaziiz/tshiluba")
 MMS_LANGS = {"ln": "lin", "sw": "swh", "fr": "fra"}
 TOKEN = os.getenv("OKAPI_ASR_TOKEN", "")
+# Mêmes voix que backend/app/services/tts.py (licence CC BY-NC 4.0)
+TTS_VOICES = {"ln": "khof312/mms-tts-lin", "sw": "facebook/mms-tts-swh", "fr": "facebook/mms-tts-fra"}
+MAX_SENTENCES = 40
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # GPU sur Kaggle, processeur sur un Space
 DTYPE = torch.float16 if DEVICE == "cuda" else torch.float32
@@ -39,6 +50,7 @@ app = FastAPI(title="OkapiAI ASR")
 _lock = threading.Lock()
 _mms: dict = {}
 _lua: dict = {}
+_tts: dict = {}
 
 
 def _load() -> None:
@@ -56,6 +68,14 @@ def _load() -> None:
                 log.info("Tshiluba chargé (%s)", LUA_MODEL)
             except Exception as exc:  # le reste du service fonctionne sans le tshiluba
                 log.warning("Tshiluba indisponible : %s", exc)
+        for voice, repo in TTS_VOICES.items():
+            if voice in _tts:
+                continue
+            try:  # ~150 Mo par voix ; en float32 (VITS est instable en float16)
+                _tts[voice] = (AutoTokenizer.from_pretrained(repo), VitsModel.from_pretrained(repo).to(DEVICE).eval())
+                log.info("Voix %s chargée (%s)", voice, repo)
+            except Exception as exc:
+                log.warning("Voix %s indisponible : %s", voice, exc)
 
 
 @app.on_event("startup")
@@ -95,7 +115,7 @@ def _lua_run(audio: np.ndarray) -> tuple[str, float]:
 def health(x_okapi_token: str | None = Header(None)):
     _check(x_okapi_token)
     langs = list(MMS_LANGS) + (["lua"] if _lua or LUA_MODEL else [])
-    return {"langs": langs, "loaded": bool(_mms), "device": DEVICE}
+    return {"langs": langs, "loaded": bool(_mms), "device": DEVICE, "tts": sorted(_tts)}
 
 
 @app.post("/transcribe")
@@ -116,3 +136,44 @@ async def transcribe(request: Request, lang: str, x_okapi_token: str | None = He
         else:
             text, conf = _mms_run(audio, MMS_LANGS[lang])
     return {"text": text, "conf": round(conf, 4)}
+
+
+@app.post("/tts/{voice}")
+async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(None)):
+    """Phrases (déjà préparées par OkapiAI : sans tons, coupées) -> un WAV, avec les silences."""
+    _check(x_okapi_token)
+    if voice not in TTS_VOICES:
+        raise HTTPException(400, f"Voix inconnue : {voice}")
+    body = await request.json()
+    sentences = [s for s in body.get("sentences", []) if isinstance(s, str) and s.strip()][:MAX_SENTENCES]
+    if not sentences:
+        raise HTTPException(400, "Aucune phrase à dire")
+    lead, pause = float(body.get("lead", 0.15)), float(body.get("pause", 0.35))
+    _load()
+    if voice not in _tts:
+        raise HTTPException(503, f"Voix {voice} indisponible")
+    tok, model = _tts[voice]
+    rate = model.config.sampling_rate
+    pieces = []
+    with _lock:
+        for s in sentences:
+            inputs = tok(s[:400], return_tensors="pt").to(DEVICE)
+            if inputs["input_ids"].shape[-1] <= 1:
+                continue
+            with torch.inference_mode():
+                wav = model(**inputs).waveform[0].float().cpu().numpy()
+            if pieces:
+                pieces.append(np.zeros(int(rate * pause), dtype=np.float32))
+            pieces.append(wav)
+    if not pieces:
+        raise HTTPException(400, "Rien de prononçable")
+    # court silence au début : sans lui, le navigateur avale la première syllabe
+    audio = np.concatenate([np.zeros(int(rate * lead), dtype=np.float32), *pieces,
+                            np.zeros(int(rate * 0.08), dtype=np.float32)])
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+    return Response(buf.getvalue(), media_type="audio/wav")
