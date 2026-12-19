@@ -44,6 +44,11 @@ token = secret("OKAPI_ASR_TOKEN", OKAPI_ASR_TOKEN)
 if not okapi_url or not token:
     sys.exit("OKAPI_URL et OKAPI_ASR_TOKEN sont nécessaires (secrets Kaggle ou valeurs en haut du script).")
 
+# 0. Cellule relancée : l'ancien serveur et l'ancien tunnel tournent encore et bloqueraient le port
+subprocess.run(["pkill", "-f", f"uvicorn app:app --host 127.0.0.1 --port {PORT}"], check=False)
+subprocess.run(["pkill", "-f", "cloudflared tunnel"], check=False)
+time.sleep(2)
+
 # 1. Serveur et dépendances (torch et transformers sont déjà présents sur Kaggle)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "fastapi", "uvicorn"], check=True)
 urllib.request.urlretrieve(APP_URL, "app.py")
