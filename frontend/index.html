@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OkapiAI, l'IA des langues congolaises</title>
   <meta name="theme-color" content="#f6f7fb">
+  <script>
+    try {
+      if (localStorage.getItem("okapi_theme") === "dark") {
+        document.documentElement.classList.add("dark");
+        document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#050a16");
+      }
+    } catch {}
+  </script>
   <link rel="icon" type="image/png" href="/assets/logo-mark.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,9 +42,9 @@
       .eyebrow { @apply text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400; }
       .field { @apply w-full bg-slate-50 dark:bg-ink-950/70 border border-slate-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 transition focus:outline-none focus:border-okapi-blue focus:ring-4 focus:ring-okapi-blue/10 focus:bg-white dark:focus:bg-ink-950; }
       .select { @apply appearance-none bg-white dark:bg-ink-950/70 border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-800 dark:text-slate-100 text-sm font-semibold rounded-xl pl-3.5 pr-9 py-2.5 focus:outline-none focus:border-okapi-blue focus:ring-4 focus:ring-okapi-blue/10 transition cursor-pointer; }
-      .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl text-sm font-semibold transition active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed; }
-      .btn-primary { @apply btn px-4 py-2.5 bg-okapi-blue hover:bg-okapi-deep text-white shadow-sm shadow-okapi-blue/30; }
-      .btn-ghost { @apply btn px-4 py-2.5 bg-white hover:bg-slate-50 dark:bg-white/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10; }
+      .btn, .btn-primary, .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-xl text-sm font-semibold transition active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed; }
+      .btn-primary { @apply px-4 py-2.5 bg-okapi-blue hover:bg-okapi-deep text-white shadow-sm shadow-okapi-blue/30; }
+      .btn-ghost { @apply px-4 py-2.5 bg-white hover:bg-slate-50 dark:bg-white/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10; }
       .seg { @apply inline-flex p-1 rounded-xl bg-slate-100 dark:bg-ink-950/80 border border-slate-200/70 dark:border-white/[0.06]; }
       .mode-btn { @apply flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer; }
       .mode-btn.active { @apply bg-white dark:bg-ink-800 text-okapi-deep dark:text-white shadow-sm; }
@@ -79,14 +87,14 @@
     .drc-swoosh { background: linear-gradient(90deg, #007fff 0 40%, #f7d117 40% 66%, #ce1021 66% 100%); }
 
     /* ---------- Masques congolais en arrière-plan, plus présents sur les bords ---------- */
-    :root { --mask-color: #7c2d12; --mask-opacity: .15; }
-    .dark { --mask-color: #fcd34d; --mask-opacity: .09; }
+    :root { color-scheme: light; --mask-color: #7c2d12; --mask-opacity: .15; }
+    .dark { color-scheme: dark; --mask-color: #fcd34d; --mask-opacity: .09; }
     .heritage-layer { color: var(--mask-color);
       -webkit-mask-image: radial-gradient(ellipse 60% 65% at 50% 50%, rgba(0,0,0,.5) 30%, #000 80%);
               mask-image: radial-gradient(ellipse 60% 65% at 50% 50%, rgba(0,0,0,.5) 30%, #000 80%); }
     .heritage-mask { position: absolute; opacity: calc(var(--mask-opacity) * var(--k, 1)); transform: rotate(var(--r, 0deg)); }
     .heritage-mask svg { width: 100%; height: 100%; overflow: visible; }
-    #heritage-masks { position: absolute; inset: 0; filter: url(#graffiti); }
+    #heritage-masks { position: absolute; inset: 0; }
     .heritage-layer { contain: strict; will-change: transform; transform: translateZ(0); }
 
     .brand-mark { filter: drop-shadow(0 3px 8px rgba(0, 82, 180, .22)); transition: transform .3s ease; }
@@ -95,7 +103,7 @@
     .dark .logo-halo img { filter: drop-shadow(0 0 1px rgba(255, 255, 255, .9)) drop-shadow(0 0 14px rgba(56, 189, 248, .3)); }
 
     /* Onglet actif : petit trait aux couleurs du drapeau */
-    .nav-btn.active::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -9px; height: 3px;
+    .nav-btn.active::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -8px; height: 3px;
       border-radius: 3px; background: linear-gradient(90deg, #007fff 0 40%, #f7d117 40% 66%, #ce1021 66% 100%); }
     .tab-section:not(.hidden) { animation: tab-in .25s ease-out; }
     @keyframes tab-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -112,12 +120,6 @@
 
   <!-- Patrimoine : masques congolais stylisés (songye, kuba, pende, luba, lega), au trait -->
   <div class="heritage-layer fixed inset-0 overflow-hidden pointer-events-none z-0" aria-hidden="true">
-    <svg width="0" height="0" style="position:absolute">
-      <filter id="graffiti" x="-10%" y="-10%" width="120%" height="120%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
-        <feDisplacementMap in="SourceGraphic" in2="n" scale="3.2"/>
-      </filter>
-    </svg>
     <div id="heritage-masks"></div>
   </div>
   <script>
@@ -179,12 +181,12 @@
     </div>
 
     <div class="border-t border-slate-200/60 dark:border-white/[0.05]">
-      <nav class="max-w-7xl mx-auto px-3 sm:px-6 flex items-center md:justify-center gap-1 overflow-x-auto no-scrollbar py-2" aria-label="Navigation principale">
+      <nav class="max-w-7xl mx-auto px-3 sm:px-6 flex items-center md:justify-center gap-1 overflow-x-auto no-scrollbar py-2.5" aria-label="Navigation principale">
         <button data-tab="chat" class="nav-btn active"><i data-lucide="message-square" class="w-4 h-4"></i><span>Chat & Traduction</span></button>
         <button data-tab="voice" class="nav-btn"><i data-lucide="mic" class="w-4 h-4"></i><span>Voix Live</span></button>
         <button data-tab="contribute" class="nav-btn"><i data-lucide="hand-heart" class="w-4 h-4"></i><span>Contribuer</span></button>
         <button data-tab="learn" class="nav-btn"><i data-lucide="graduation-cap" class="w-4 h-4"></i><span>Apprendre</span></button>
-        <button data-tab="admin" id="admin-tab" class="nav-btn !text-amber-700 dark:!text-okapi-yellow"><i data-lucide="shield-check" class="w-4 h-4"></i><span>Admin</span></button>
+        <button data-tab="admin" id="admin-tab" class="nav-btn hidden !text-amber-700 dark:!text-okapi-yellow"><i data-lucide="shield-check" class="w-4 h-4"></i><span>Admin</span></button>
       </nav>
     </div>
   </header>
@@ -356,7 +358,7 @@
                   <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
                 </span>
               </label>
-              <button id="contrib-swap" type="button" title="Inverser les langues" class="translate-only hidden sm:inline-flex w-10 h-10 items-center justify-center rounded-xl border border-slate-200 dark:border-white/10 text-slate-500 hover:text-okapi-blue hover:border-okapi-blue/40 transition cursor-pointer">
+              <button id="contrib-swap" type="button" title="Inverser les langues" class="translate-only inline-flex justify-self-center w-10 h-10 items-center justify-center rounded-xl border border-slate-200 dark:border-white/10 text-slate-500 hover:text-okapi-blue hover:border-okapi-blue/40 transition cursor-pointer">
                 <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
               </button>
               <label class="block translate-only">
@@ -404,7 +406,7 @@
               </div>
               <span class="relative">
                 <select id="prop-filter" class="select !py-1.5 !text-xs" aria-label="Filtrer par langue">
-                  <option value="">Toutes</option>
+                  <option value="" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">Toutes</option>
                 </select>
                 <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
               </span>
@@ -437,7 +439,7 @@
           <div class="pl-3 ml-1 border-l border-slate-200 dark:border-okapi-blue/20">
             <label for="learn-theme" class="eyebrow block">Thème</label>
             <select id="learn-theme" class="bg-transparent text-slate-900 dark:text-white font-semibold text-sm focus:outline-none cursor-pointer -ml-1 max-w-[12rem]">
-              <option value="">Tous les thèmes</option>
+              <option value="" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">Tous les thèmes</option>
             </select>
           </div>
         </div>
@@ -458,10 +460,10 @@
           <span class="eyebrow">Statut</span>
           <span class="relative">
             <select id="admin-status" class="select">
-              <option value="en_attente_admin">En attente de validation</option>
-              <option value="collecte">En collecte</option>
-              <option value="approuve">Approuvées (dans le dataset)</option>
-              <option value="rejete">Rejetées</option>
+              <option value="en_attente_admin" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">En attente de validation</option>
+              <option value="collecte" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">En collecte</option>
+              <option value="approuve" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">Approuvées (dans le dataset)</option>
+              <option value="rejete" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">Rejetées</option>
             </select>
             <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
           </span>
@@ -524,6 +526,6 @@
     </div>
   </dialog>
 
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

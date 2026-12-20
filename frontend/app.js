@@ -15,7 +15,7 @@ const state = {
   user: JSON.parse(localGet("okapi_user") || "null"),
   langs: [],
   features: { ai_conversation: false, speech_recognition: [] },
-  minSimilar: 10,
+  minSimilar: 3,
   modes: {},
 };
 const langName = (c) => state.langs.find((l) => l.code === c)?.name || c;
@@ -59,6 +59,7 @@ function showToast(message, type = "info") {
 // ---------- Thème clair / sombre (mémorisé) ----------
 function applyTheme(dark) {
   document.documentElement.classList.toggle("dark", dark);
+  $('meta[name="theme-color"]')?.setAttribute("content", dark ? "#050a16" : "#f6f7fb");
   $("#theme-icon-moon").classList.toggle("hidden", dark);
   $("#theme-icon-sun").classList.toggle("hidden", !dark);
 }
@@ -146,14 +147,7 @@ function initLoginDialog() {
 // ---------- Navigation ----------
 const tabLoaders = {};
 function activateTab(tab) {
-  $$(".nav-btn").forEach((btn) => {
-    const on = btn.dataset.tab === tab;
-    btn.classList.toggle("active", on);
-    ["bg-blue-100/80", "dark:bg-okapi-blue/20", "text-blue-700", "dark:text-okapi-cyan", "border", "border-blue-300", "dark:border-okapi-blue/40", "shadow-2xs"]
-      .forEach((c) => btn.classList.toggle(c, on));
-    ["text-slate-600", "dark:text-slate-400", "hover:text-slate-900", "dark:hover:text-slate-200", "hover:bg-slate-100", "dark:hover:bg-white/5"]
-      .forEach((c) => btn.classList.toggle(c, !on));
-  });
+  $$(".nav-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tab));
   $$(".tab-section").forEach((sec) => sec.classList.toggle("hidden", sec.id !== `tab-${tab}`));
   const path = tab === "admin" ? "/admin" : "/";
   if (location.pathname !== path) history.replaceState(null, "", path);
@@ -187,11 +181,7 @@ function initModes() {
     const buttons = $$(".mode-btn", group);
     const apply = (mode) => {
       state.modes[name] = mode;
-      buttons.forEach((b) => {
-        const on = b.dataset.mode === mode;
-        ["bg-gradient-to-r", "from-okapi-blue", "to-blue-600", "text-white", "shadow-sm"].forEach((c) => b.classList.toggle(c, on));
-        ["text-slate-600", "dark:text-slate-400", "hover:text-slate-900", "dark:hover:text-white"].forEach((c) => b.classList.toggle(c, !on));
-      });
+      buttons.forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
       $$(".translate-only", scope).forEach((el) => el.classList.toggle("hidden", mode !== "translate"));
       $$(".converse-only", scope).forEach((el) => el.classList.toggle("hidden", mode !== "converse"));
       group.dispatchEvent(new CustomEvent("modechange", { detail: mode }));
@@ -212,7 +202,7 @@ function fillLangSelects() {
     .map((l) => `<option value="${l.code}" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">${esc(l.name)}</option>`).join("");
   $$(".lang-select").forEach((s) => (s.innerHTML = options(() => true)));
   $("#learn-lang").innerHTML = options((l) => isCongolese(l.code));
-  $("#prop-filter").innerHTML = `<option value="">Toutes</option>` + options((l) => isCongolese(l.code));
+  $("#prop-filter").innerHTML = `<option value="" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">Toutes</option>` + options((l) => isCongolese(l.code));
   $("#chat-src").value = "ln"; $("#chat-tgt").value = "fr";
   $("#contrib-form [name=source_lang]").value = "ln";
   $("#contrib-form [name=target_lang]").value = "fr";
@@ -463,7 +453,12 @@ function initChat() {
   const log = $("#chat-log"), input = $("#chat-input"), src = $("#chat-src"), tgt = $("#chat-tgt");
   $("#chat-swap").addEventListener("click", () => { const t = src.value; src.value = tgt.value; tgt.value = t; });
   $$(".quick-prompt").forEach((chip) => chip.addEventListener("click", () => {
-    if (chip.dataset.lang) src.value = chip.dataset.lang;
+    if (modeOf("chat") !== "converse") $('[data-modes="chat"] [data-mode="converse"]')?.click();
+    if (chip.dataset.lang && src.value !== chip.dataset.lang) {
+      src.value = chip.dataset.lang;
+      convHistory.chat = [];
+      prefSet("okapi.chatLang", src.value);
+    }
     input.value = chip.textContent.trim();
     $("#chat-form").requestSubmit();
   }));
@@ -945,11 +940,18 @@ const pairLabel = (p) => p.kind === "dialogue" ? `💬 Dialogue · ${langName(p.
 function resetContribRecorder() {
   contribRec.blob = null;
   $("#contrib-audio").classList.add("hidden");
-  $("#contrib-rec-status").textContent = "Optionnel";
+  $("#contrib-rec-status").textContent = "Optionnel, aide à entraîner la voix";
   $("#contrib-rec-status").classList.remove("text-emerald-600", "dark:text-emerald-400", "font-semibold");
+  $("#contrib-rec-btn span").textContent = modeOf("contrib") === "converse"
+    ? "Enregistrer la réponse à voix haute" : "Enregistrer la prononciation";
 }
 
 function initContribute() {
+  $("#contrib-swap").addEventListener("click", () => {
+    const src = $("#contrib-form [name=source_lang]");
+    const tgt = $("#contrib-form [name=target_lang]");
+    [src.value, tgt.value] = [tgt.value, src.value];
+  });
   const recBtn = $("#contrib-rec-btn");
   recBtn.addEventListener("click", async () => {
     const label = $("span", recBtn);
@@ -1089,8 +1091,9 @@ async function loadThemes() {
   const sel = $("#learn-theme"), keep = sel.value;
   let list = [];
   try { list = await api(`/api/learn/themes?lang=${learnLang()}`); } catch { /* thèmes indisponibles : « Tous » */ }
-  sel.innerHTML = `<option value="">Tous les thèmes</option>` +
-    list.map((t) => `<option value="${esc(t.theme)}">${esc(t.theme)} (${t.count})</option>`).join("");
+  const optCls = 'class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white"';
+  sel.innerHTML = `<option value="" ${optCls}>Tous les thèmes</option>` +
+    list.map((t) => `<option value="${esc(t.theme)}" ${optCls}>${esc(t.theme)} (${t.count})</option>`).join("");
   if (list.some((t) => t.theme === keep)) sel.value = keep;
 }
 
@@ -1283,9 +1286,10 @@ function showMemoFace(i, state) {
   b.className = `memo-card relative h-24 sm:h-28 rounded-xl border-2 flex flex-col items-center justify-center p-2 text-center transition-all shadow-sm ${found
     ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15" : "border-okapi-blue bg-white dark:bg-ink-800"}`;
   const pair = memo.pairs.find((p) => p.id === c.id);
+  const pairAudio = pair?.audio_url || pair?.tts_url;
   b.innerHTML = `<span class="text-[9px] uppercase tracking-widest font-extrabold ${c.side === "fr" ? "text-slate-400" : "text-amber-600 dark:text-okapi-yellow"}">${c.side === "fr" ? "Français" : esc(langName(learnLang()))}</span>
     <span class="mt-1 text-sm sm:text-base font-bold leading-tight text-slate-900 dark:text-white break-words">${esc(c.text)}</span>
-    ${found && c.side === "word" ? `<span class="l-listen absolute top-1 right-1 w-6 h-6 rounded-full bg-amber-100 dark:bg-okapi-yellow/20 text-amber-800 dark:text-okapi-yellow flex items-center justify-center cursor-pointer" data-url="${esc(pair.audio_url || pair.tts_url)}" title="Écouter"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i></span>` : ""}`;
+    ${found && c.side === "word" && pairAudio ? `<span class="l-listen absolute top-1 right-1 w-6 h-6 rounded-full bg-amber-100 dark:bg-okapi-yellow/20 text-amber-800 dark:text-okapi-yellow flex items-center justify-center cursor-pointer" data-url="${esc(pairAudio)}" title="Écouter"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i></span>` : ""}`;
   icons(); bindListen(b);
 }
 
@@ -1479,6 +1483,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   api("/api/features").then((f) => {
     state.features = f;
+    if (f.min_similar) {
+      state.minSimilar = f.min_similar;
+      $$(".min-similar").forEach((el) => (el.textContent = String(f.min_similar)));
+    }
     $("#ai-badge-text").textContent = f.ai_conversation ? "IA active" : "Réponses du dataset";
     $("#ai-badge").title = f.ai_conversation ? "Conversation libre avec OkapiAI, ancrée sur le dataset validé"
       : "Le bot répond avec les dialogues validés par la communauté";
