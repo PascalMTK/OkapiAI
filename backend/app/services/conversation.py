@@ -378,10 +378,6 @@ def converse(db: Session, lang: str, message: str, history: list[dict], voice: b
     if phrase:
         out.update(translate_french(db, lang, phrase))
         return out
-    # Écrit en français (« argent », « je vais au marché ») : on donne la traduction, en texte
-    if not voice and looks_french(lang, message):
-        out.update(translate_french(db, lang, message))
-        return out
 
     # 1. Dialogue validé
     best, best_score = None, 0.0

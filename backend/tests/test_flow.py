@@ -238,8 +238,11 @@ def test_word_meaning():
             r = ask(q)
             assert r["method"] == "lexique" and r["reply"] == "Matondo", r
 
-        # écrit simplement en français : la traduction, pas une conversation
-        for q, want in (("bonjour", "Mbote"), ("argent", "Mbongo"), ("rivière", "Ebale"), ("le marché", "Zando")):
+        # en mode Converser, un message en français ouvre la conversation (la traduction reste sur demande explicite)
+        r = ask("bonjour")
+        assert r.get("kind") != "traduction" and r["reply"].startswith("Mbote"), r
+        for q, want in (("Comment dit-on argent en lingala ?", "Mbongo"), ("Comment dit-on rivière en lingala ?", "Ebale"),
+                        ("Comment dit-on le marché en lingala ?", "Zando")):
             r = ask(q)
             assert r["kind"] == "traduction" and r["reply"] == want, r
         r = ask("mbote")   # du lingala : on converse

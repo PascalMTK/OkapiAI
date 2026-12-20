@@ -267,11 +267,35 @@ def set_remote_url(url: str) -> None:
 class RemoteRecognizer:
     """Reconnaissance déléguée au serveur tools/asr_space (PCM int16 16 kHz -> texte + confiance)."""
 
+    def __init__(self):
+        self._health: Optional[tuple[bool, float, str]] = None
+
+    def _healthy(self) -> bool:
+        import time
+        import urllib.request
+        if not ASR_URL:
+            return False
+        now = time.monotonic()
+        cached = self._health
+        if cached and cached[2] == ASR_URL and now - cached[1] < 30:
+            return cached[0]
+        try:
+            req = urllib.request.Request(f"{ASR_URL}/health",
+                                         headers={"X-Okapi-Token": ASR_TOKEN} if ASR_TOKEN else {})
+            with urllib.request.urlopen(req, timeout=4) as res:
+                ok = res.status == 200
+        except Exception:
+            ok = False
+        # revérifié vite (10 s) si le serveur vient de démarrer ou d'expirer, sinon toutes les 30 s
+        self._health = (ok, now if ok else now - 20, ASR_URL)
+        return ok
+
     def available(self, lang: str) -> bool:
-        return bool(ASR_URL) and lang in ASR_REMOTE_LANGS
+        return bool(ASR_URL) and lang in ASR_REMOTE_LANGS and self._healthy()
 
     def _run(self, audio, lang: str) -> tuple[str, float]:
         import json
+        import time
         import urllib.request
 
         import numpy as np
@@ -279,8 +303,12 @@ class RemoteRecognizer:
         req = urllib.request.Request(f"{ASR_URL}/transcribe?lang={lang}", data=pcm, method="POST",
                                      headers={"Content-Type": "application/octet-stream",
                                               **({"X-Okapi-Token": ASR_TOKEN} if ASR_TOKEN else {})})
-        with urllib.request.urlopen(req, timeout=ASR_REMOTE_TIMEOUT) as res:
-            out = json.loads(res.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=ASR_REMOTE_TIMEOUT) as res:
+                out = json.loads(res.read().decode("utf-8"))
+        except Exception:
+            self._health = (False, time.monotonic() - 20, ASR_URL)
+            raise
         return (out.get("text") or "").strip(), float(out.get("conf") or 0.0)
 
     def transcribe(self, audio, lang: str) -> Optional[str]:

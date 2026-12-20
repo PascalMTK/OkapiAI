@@ -286,7 +286,8 @@ function ttsChunks(shown, url) {
   }
   return chunks.map((c) => { params.set("text", c.slice(0, 600)); return `/api/tts?${params}`; });
 }
-const BROWSER_VOICE = { fr: "fr-FR", sw: "sw-KE" };
+const BROWSER_VOICE = { fr: "fr-FR", sw: "sw-KE", ln: "fr-FR", lua: "fr-FR", kg: "fr-FR" };
+const BrowserSR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 const canBrowserSay = (lang) => "speechSynthesis" in window && lang in BROWSER_VOICE;
 // Ce qu'il faut dire, morceau par morceau : [{url}] (voix OkapiAI) ou [{say, lang}] (voix du navigateur).
 // `speech` (du serveur) : une réponse qui cite des mots français est dite par la voix française pour
@@ -315,9 +316,10 @@ async function playChunks(items, onAudio, isStopped) {
       onAudio(null);
       await new Promise((resolve) => {
         const u = new SpeechSynthesisUtterance(it.say);
-        u.lang = BROWSER_VOICE[it.lang];
+        u.lang = BROWSER_VOICE[it.lang] || "fr-FR";
         u.onend = u.onerror = resolve;
         speechSynthesis.speak(u);
+        speechSynthesis.resume?.();
       });
     }
   }
@@ -404,7 +406,7 @@ function renderAnswer(log, lang, userMsg, a, key) {
           ${audioTag(a.example.audio_url)}</div>` : ""}
        ${recordingsBlock(a.recordings)}`
     : `<p>🤔 ${esc(a.hint || "Je ne sais pas encore répondre.")}</p>${recordingsBlock(a.recordings)}`);
-  const listen = a.reply && (a.tts_url || a.audio_url)
+  const listen = a.reply && (a.tts_url || a.audio_url || canBrowserSay(lang))
     ? `<button type="button" class="b-listen ${smallBtn}"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i>${a.audio_url ? "Écouter (voix d'un locuteur)" : "Écouter"}</button>` : "";
   const body = appendBot(log, html + `<div class="mt-2.5 flex flex-wrap gap-2">${listen}<button type="button" class="b-teach ${smallBtn}">
       <i data-lucide="${a.reply ? "pencil" : "graduation-cap"}" class="w-3.5 h-3.5"></i>${a.reply ? "Corriger" : "Apprendre une réponse"}</button></div>`, trHtml ? trMeta : meta);
@@ -557,7 +559,7 @@ const live = {
   utter: null, utterLen: 0,         // phrase en cours d'enregistrement
   carry: null,                      // phrase précédente, si l'utilisateur a complété pendant la réflexion
   speechMs: 0, quietMs: 0, idleMs: 0, spoke: false, echo: 0, bargeMs: 0,
-  player: null, playAnalyser: null, stopPlayback: null, request: null, raf: null,
+  player: null, playAnalyser: null, stopPlayback: null, request: null, raf: null, sr: null,
 };
 const LIVE_STATUS = {
   idle: "Appuyez sur « Commencer » pour parler avec OkapiAI",
@@ -684,9 +686,23 @@ function liveOnAudio(raw, ms) {
 }
 
 // L'utilisateur parle : OkapiAI lui laisse immédiatement la parole
+function liveUsesServerAsr(lang) {
+  const caps = state.voiceCaps || { asr: [], auto_detect: [] };
+  if (lang === "auto") return (caps.auto_detect || []).length > 1;
+  return (caps.asr || []).includes(lang);
+}
+
+function liveStopBrowserSR() {
+  if (!live.sr) return;
+  const sr = live.sr;
+  live.sr = null;
+  try { sr.abort(); } catch {}
+}
+
 function liveBargeIn() {
   const was = live.state;
   live.bargeMs = 0;
+  liveStopBrowserSR();
   if (was === "speaking") live.stopPlayback?.({ interrupted: true });
   if (was === "thinking") {
     live.request?.abort();                 // la réponse en préparation est abandonnée…
@@ -697,8 +713,89 @@ function liveBargeIn() {
 
 function liveListen(fromSpeech = false) {
   if (!live.on) return;
+  if (!liveUsesServerAsr(live.lang)) return liveBrowserListen();
   liveStartUtterance(fromSpeech);
   liveSetState("listening");
+}
+
+function liveBrowserListen() {
+  if (!live.on || !BrowserSR) return;
+  liveStopBrowserSR();
+  const sr = new BrowserSR();
+  sr.lang = live.lang === "sw" ? "sw-KE" : "fr-FR";
+  sr.interimResults = true;
+  sr.continuous = false;
+  sr.maxAlternatives = 1;
+  live.sr = sr;
+  liveSetState("listening", live.lang === "sw"
+    ? "Je vous écoute (swahili)…"
+    : `Je vous écoute (parlez en français, OkapiAI répond en ${langName(live.lang).toLowerCase()})…`);
+  let finalText = "", lastInterim = "";
+  sr.onresult = (e) => {
+    if (live.sr !== sr || !live.on) return;
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0]?.transcript || "";
+      if (e.results[i].isFinal) finalText += (finalText ? " " : "") + t.trim();
+      else interim += t;
+    }
+    lastInterim = interim.trim();
+    liveCaption((finalText + " " + interim).trim() || "…");
+  };
+  sr.onerror = (e) => {
+    if (live.sr !== sr || !live.on) return;
+    live.sr = null;
+    if (e.error === "aborted") return;
+    if (e.error === "no-speech") return liveSetState("paused", "Aucun son détecté. Touchez l'orbe pour parler");
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      showToast("Micro inaccessible : autorisez l'accès au micro dans le navigateur.", "error");
+      return liveStop();
+    }
+    liveSetState("paused", `⚠️ Micro (${e.error}). Touchez l'orbe pour réessayer`);
+  };
+  sr.onend = () => {
+    if (live.sr !== sr) return;
+    live.sr = null;
+    if (!live.on) return;
+    const text = (finalText || lastInterim).trim();
+    if (text) liveSendText(text, live.lang === "auto" ? "ln" : live.lang);
+    else if (live.state === "listening") liveSetState("paused", "En pause. Touchez l'orbe pour parler");
+  };
+  try { sr.start(); }
+  catch { live.sr = null; liveSetState("paused", "Touchez l'orbe pour parler"); }
+}
+
+async function liveSendText(transcript, lang) {
+  if (!live.on) return;
+  const ctrl = new AbortController();
+  live.request = ctrl;
+  live.phase = "answer";
+  liveCaption(transcript, "", "");
+  liveSetState("thinking", "OkapiAI réfléchit…");
+  try {
+    const a = await api("/api/converse", { method: "POST", signal: ctrl.signal,
+      json: { lang, message: transcript.slice(0, 1000), history: live.history.slice(-20), voice: true } });
+    if (live.request !== ctrl || !live.on) return;
+    live.request = null;
+    liveLog("user", transcript, null, null, null);
+    if (!a?.reply) {
+      const hint = a?.hint || "Je ne sais pas encore répondre à ça.";
+      liveCaption(transcript, hint, "");
+      liveLog("bot", hint);
+      const interrupted = await liveSpeak(hint, "fr", null, null);
+      if (!interrupted && live.on) liveListen();
+      return;
+    }
+    live.history.push({ role: "user", text: transcript }, { role: "assistant", text: a.reply });
+    liveCaption(transcript, a.reply, a.reply_fr);
+    const interrupted = await liveSpeak(a.reply, lang, a.audio_url || a.tts_url, a.audio_url ? null : a.speech);
+    liveLog("bot", a.reply, a.reply_fr, null, interrupted ? "interrompu" : null);
+    if (!interrupted && live.on) liveListen();
+  } catch (err) {
+    if (err.name === "AbortError" || live.request !== ctrl) return;
+    live.request = null;
+    if (live.on) liveSetState("paused", `⚠️ ${err.message}. Touchez l'orbe pour réessayer`);
+  }
 }
 
 function liveEndUtterance() {
@@ -786,7 +883,7 @@ function liveSpeak(text, lang, url, speech) {
     if (plan.length) {
       playChunks(plan, (a) => {
         live.player = a;
-        if (!a) return $("#live-orb").classList.add("no-level");    // voix du navigateur
+        if (!a || !live.ctx || !live.playAnalyser) return $("#live-orb").classList.add("no-level");    // voix du navigateur
         $("#live-orb").classList.remove("no-level");
         try { live.ctx.createMediaElementSource(a).connect(live.playAnalyser); }
         catch { $("#live-orb").classList.add("no-level"); }
@@ -849,16 +946,20 @@ function liveCloseMic() {
 async function liveBegin() {
   stopSpeaking();
   live.lang = $("#live-lang").value;
-  // Aucune langue reconnue par le serveur : le menu est vide, l'envoi échouerait (422)
-  if (!live.lang) return showToast("La reconnaissance vocale n'est pas disponible sur ce serveur : utilisez le chat écrit.", "error");
+  const serverAsr = liveUsesServerAsr(live.lang);
+  if (!live.lang || (!serverAsr && !BrowserSR)) {
+    return showToast("La reconnaissance vocale n'est pas disponible ici : utilisez Chrome/Edge ou le chat écrit.", "error");
+  }
   live.history = []; live.carry = null; live.request = null;
   $("#live-history").innerHTML = "";
-  try { await liveOpenMic(); }
-  catch { return showToast("Micro inaccessible : autorisez l'accès au micro dans le navigateur.", "error"); }
+  if (serverAsr) {
+    try { await liveOpenMic(); }
+    catch { return showToast("Micro inaccessible : autorisez l'accès au micro dans le navigateur.", "error"); }
+  }
   live.on = true;
   $("#live-start").classList.add("hidden");
   $("#live-end").classList.remove("hidden");
-  liveAnimate();
+  if (serverAsr) liveAnimate();
   try { live.start = await api(`/api/voice/start?lang=${encodeURIComponent(live.lang)}`); }
   catch { live.start = null; }
   if (!live.on) return;
@@ -872,8 +973,9 @@ async function liveBegin() {
 }
 
 function liveStop() {
-  if (!live.on && !live.stream) return;
+  if (!live.on && !live.stream && !live.sr) return;
   live.on = false;
+  liveStopBrowserSR();
   live.request?.abort(); live.request = null; live.carry = null;
   live.stopPlayback?.();
   liveCloseMic();
@@ -886,7 +988,9 @@ function liveFillLangs() {
   const caps = state.voiceCaps || { asr: [], tts: [], auto_detect: [] };
   const opts = [];
   if ((caps.auto_detect || []).length > 1) opts.push(["auto", "🌍 Détection automatique"]);
-  for (const l of state.langs.filter((x) => isCongolese(x.code) && caps.asr.includes(x.code))) opts.push([l.code, l.name]);
+  for (const l of state.langs.filter((x) => isCongolese(x.code) && (caps.asr.includes(x.code) || BrowserSR))) {
+    opts.push([l.code, l.name]);
+  }
   $("#live-lang").innerHTML = opts.map(([v, n]) =>
     `<option value="${v}" class="bg-white dark:bg-ink-900 text-slate-900 dark:text-white">${esc(n)}</option>`).join("");
   // Langue choisie la dernière fois, sinon le lingala (la détection automatique reste proposée)
@@ -894,11 +998,17 @@ function liveFillLangs() {
   const pick = [saved, "ln", opts[0]?.[0]].find((v) => v && opts.some(([o]) => o === v));
   if (pick) $("#live-lang").value = pick;
   const names = (codes) => codes.filter(isCongolese).map(langName).join(", ") || "aucune";
-  const missing = state.langs.map((l) => l.code).filter((c) => isCongolese(c) && !caps.asr.includes(c));
-  $("#live-info").textContent = opts.length
-    ? `Reconnaissance vocale : ${names(caps.asr)} · Voix d'OkapiAI : ${names(caps.tts)}. `
-      + (missing.length ? `${missing.map(langName).join(" et ")} : pas encore de modèle vocal, utilisez le chat écrit.` : "")
-    : "La reconnaissance vocale n'est pas disponible sur ce serveur : utilisez le chat écrit.";
+  const serverAsr = (caps.asr || []).filter(isCongolese);
+  const serverTts = (caps.tts || []).filter(isCongolese);
+  if (serverAsr.length) {
+    const fallback = state.langs.map((l) => l.code).filter((c) => isCongolese(c) && !caps.asr.includes(c));
+    $("#live-info").textContent = `Reconnaissance serveur : ${names(serverAsr)} · Voix d'OkapiAI : ${names(serverTts)}. `
+      + (fallback.length && BrowserSR ? `${fallback.map(langName).join(" et ")} : mode micro du navigateur.` : "");
+  } else if (BrowserSR) {
+    $("#live-info").textContent = "Serveur vocal hors ligne : mode micro du navigateur actif (parlez en français ou swahili, OkapiAI répond dans la langue choisie).";
+  } else {
+    $("#live-info").textContent = "La reconnaissance vocale n'est pas disponible sur ce navigateur/serveur : utilisez Chrome/Edge ou le chat écrit.";
+  }
   $("#live-start").disabled = !opts.length;
   $("#live-start").classList.toggle("opacity-50", !opts.length);
 }
@@ -906,11 +1016,20 @@ function liveFillLangs() {
 function initLive() {
   liveFillLangs();
   // La langue se change aussi en pleine conversation : elle vaut dès la phrase suivante
-  $("#live-lang").addEventListener("change", (e) => {
+  $("#live-lang").addEventListener("change", async (e) => {
     prefSet("okapi.liveLang", e.target.value);
     if (!live.on) return;
+    const prevServer = liveUsesServerAsr(live.lang);
     live.lang = e.target.value; live.carry = null;
+    const nextServer = liveUsesServerAsr(live.lang);
+    liveStopBrowserSR();
+    if (prevServer && !nextServer) liveCloseMic();
+    else if (!prevServer && nextServer) {
+      try { await liveOpenMic(); liveAnimate(); }
+      catch { showToast("Micro inaccessible.", "error"); return liveStop(); }
+    }
     showToast(`Langue de la conversation : ${e.target.selectedOptions[0]?.textContent || e.target.value}`);
+    if (live.state === "listening" || live.state === "paused") liveListen();
   });
   $("#live-start").addEventListener("click", liveBegin);
   $("#live-end").addEventListener("click", liveStop);
@@ -919,7 +1038,10 @@ function initLive() {
     if (!live.on) return liveBegin();
     if (live.state === "speaking" || live.state === "thinking") return liveBargeIn();  // « laisse-moi parler »
     if (live.state === "paused") return liveListen();
-    if (live.state === "listening" && live.spoke) return liveEndUtterance();          // « j'ai fini »
+    if (live.state === "listening") {
+      if (live.sr) live.sr.stop();
+      else if (live.spoke) liveEndUtterance();                                         // « j'ai fini »
+    }
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden) liveStop(); });
 }

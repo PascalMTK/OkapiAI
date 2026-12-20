@@ -108,11 +108,14 @@ GREETINGS = {
            "Bonjour ! Je suis OkapiAI. Comment vas-tu ? De quoi aimerais-tu qu'on parle aujourd'hui ?"),
     "lua": ("Moyo webe ! Ndi OkapiAI. Udi muimpe ? Udi musue tuyukile bua tshinyi lelu ?",
             "Bonjour ! Je suis OkapiAI. Tu vas bien ? De quoi veux-tu qu'on parle aujourd'hui ?"),
+    "kg": ("Mbote ! Mono kele OkapiAI. Nge ke mbote ?",
+           "Bonjour ! Je suis OkapiAI. Comment allez-vous ?"),
 }
 RETRY = {  # quand la voix n'a pas été comprise
     "ln": ("Nayoki yo malamu te. Loba lisusu ?", "Je ne t'ai pas bien entendu. Tu peux répéter ?"),
     "sw": ("Sikusikia vizuri. Rudia tafadhali ?", "Je ne t'ai pas bien entendu. Tu peux répéter ?"),
     "lua": ("Tshiena mumvue bimpe. Amba kabidi ?", "Je ne t'ai pas bien entendu. Tu peux répéter ?"),
+    "kg": ("Mono waka nge mbote ve. Tuba diaka ?", "Je ne t'ai pas bien entendu. Tu peux répéter ?"),
 }
 
 
