@@ -10,20 +10,16 @@
     .dark { --bg:#050a16; --card:#0f1a31; --line:#2d3e63; --text:#f1f5f9; --soft:#a3b1c9; --blue:#5aaeff; --bad:#ff8a96; color-scheme:dark; }
     * { box-sizing:border-box; }
     [hidden] { display:none !important; }
-    body { margin:0; min-height:100vh; display:grid; grid-template-columns:minmax(0,1fr) minmax(440px,36%); background:var(--card); color:var(--text); font:16px/1.5 Inter, system-ui, sans-serif; }
-    figure { position:sticky; top:0; height:100vh; margin:0; background:#8a6a4c; }
-    figure img { display:block; width:100%; height:100%; object-fit:cover; object-position:22% 60%; }
-    figcaption { position:absolute; left:0; bottom:0; padding:6px 12px; background:rgba(10,14,22,.72); color:#fff; font-size:12px; }
-    figcaption a { color:#fff; }
-    .dark figure img { filter:brightness(.8); }
-    main { width:100%; max-width:424px; margin:auto; padding:32px; }
-    @media (max-width:900px) {
-      body { display:block; }
-      figure { position:relative; height:clamp(190px,32vh,400px); }
-      figure img { object-position:50% 88%; }
-      main { padding:24px 20px 40px; }
-    }
-    .brand { display:flex; align-items:center; gap:10px; margin-bottom:28px; color:inherit; text-decoration:none; font-weight:700; font-size:18px; }
+    body { margin:0; min-height:100vh; display:flex; flex-direction:column; align-items:center; background:#8a6a4c; color:var(--text); font:16px/1.5 Inter, system-ui, sans-serif; }
+    /* Photo floue derrière le panneau ; agrandie pour cacher les bords flous */
+    .photo { position:fixed; inset:0; z-index:-1; overflow:hidden; }
+    .photo img { display:block; width:100%; height:100%; object-fit:cover; object-position:50% 70%; filter:blur(5px) brightness(.85); transform:scale(1.04); }
+    .dark .photo img { filter:blur(5px) brightness(.5); }
+    .credit { align-self:flex-start; margin:0; padding:6px 12px; background:rgba(10,14,22,.72); color:#fff; font-size:12px; }
+    .credit a { color:#fff; }
+    main { width:calc(100% - 32px); max-width:432px; margin:auto; padding:28px; background:var(--card); border-radius:16px; box-shadow:0 16px 48px rgba(10,14,22,.35); }
+    .space { height:24px; flex:none; }
+    .brand { display:flex; align-items:center; gap:10px; margin-bottom:20px; color:inherit; text-decoration:none; font-weight:700; font-size:18px; }
     .brand img { width:40px; height:40px; object-fit:contain; }
     h1 { font-size:24px; line-height:1.25; margin:0 0 18px; }
     label { display:block; font-weight:600; font-size:14px; margin:0 0 14px; }
@@ -41,10 +37,8 @@
   </style>
 </head>
 <body>
-<figure>
-  <img src="/assets/congo/fleuve-mbudi.webp" srcset="/assets/congo/fleuve-mbudi-900.webp 900w, /assets/congo/fleuve-mbudi.webp 2048w" sizes="(max-width:900px) 100vw, 75vw" alt="Des passagers traversent le fleuve Congo en pirogue à Mbudi, Kinshasa, près du drapeau congolais">
-  <figcaption>Fleuve Congo, Mbudi. <a href="https://commons.wikimedia.org/wiki/File:Fleuve-Congo-Carri%C3%A8re-Mbudi-Nature-2.jpg" target="_blank" rel="noopener">Photo : OtikolenoiL</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-SA 4.0</a></figcaption>
-</figure>
+<div class="photo"><img src="/assets/congo/fleuve-mbudi-900.webp" alt=""></div>
+<div class="space"></div>
 <main>
   <a class="brand" href="/"><img src="/assets/logo-mark.png" alt="">OkapiAI</a>
   <form id="form">
@@ -62,6 +56,8 @@
     <p class="other"><span id="ask">Pas encore de compte ?</span> <a id="switch" href="/inscription">Créer un compte</a></p>
   </form>
 </main>
+<div class="space"></div>
+<p class="credit">Fleuve Congo, Mbudi. <a href="https://commons.wikimedia.org/wiki/File:Fleuve-Congo-Carri%C3%A8re-Mbudi-Nature-2.jpg" target="_blank" rel="noopener">Photo : OtikolenoiL</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-SA 4.0</a></p>
 <script>
 const $ = (s) => document.querySelector(s);
 const signup = location.pathname.startsWith("/inscription");
