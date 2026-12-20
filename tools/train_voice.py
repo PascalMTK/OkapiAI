@@ -333,6 +333,14 @@ def train(speaker: str, epochs: int, batch: int, resume: bool = False, lr: float
     data = out_dir(speaker) / "data"
     config = VitsConfig()
     config.load_json(cfg_path)
+    # OpenBible garde un ancien chemin speakers_file local et num_speakers=2 alors que use_speaker_embedding=false :
+    # on nettoie ces champs pour l'affinage mono-locuteur.
+    config.speakers_file = None
+    config.model_args.speakers_file = None
+    config.num_speakers = 0
+    config.model_args.num_speakers = 0
+    config.use_speaker_embedding = False
+    config.model_args.use_speaker_embedding = False
     config.datasets = [BaseDatasetConfig(formatter="ljspeech", path=str(data), meta_file_train="metadata.csv",
                                          language=lang)]
     config.output_path = str(out_dir(speaker))
