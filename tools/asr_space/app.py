@@ -206,7 +206,29 @@ def _load_coqui() -> None:
         from huggingface_hub import hf_hub_download
         from TTS.tts.utils.speakers import SpeakerManager
         from TTS.utils.synthesizer import Synthesizer
-        files = {k: hf_hub_download(LN_COQUI, f) for k, f in (("ckpt", "model_last.pth"), ("config", "config.json"))}
+        from pathlib import Path
+        local_dir = Path(LN_COQUI)
+        if local_dir.is_dir():
+            ckpt = next((local_dir / f for f in ("approved_model.pth", "model_last.pth", "best_model.pth")
+                         if (local_dir / f).is_file()), None)
+            cfg_file = local_dir / "config.json"
+            if ckpt is None or not cfg_file.is_file():
+                raise FileNotFoundError(f"Modèle Coqui incomplet dans {local_dir}")
+            files = {"ckpt": str(ckpt), "config": str(cfg_file)}
+            spk_file = local_dir / "speakers.pth"
+            if spk_file.is_file():
+                files["speakers"] = str(spk_file)
+        else:
+            ckpt = None
+            for fname in ("model_last.pth", "approved_model.pth"):
+                try:
+                    ckpt = hf_hub_download(LN_COQUI, fname)
+                    break
+                except Exception:
+                    continue
+            if ckpt is None:
+                ckpt = hf_hub_download(LN_COQUI, "model_last.pth")
+            files = {"ckpt": ckpt, "config": hf_hub_download(LN_COQUI, "config.json")}
         with open(files["config"], encoding="utf-8") as fh:
             cfg = json.load(fh)
         args = cfg.get("model_args") or {}
@@ -214,14 +236,22 @@ def _load_coqui() -> None:
         # locuteur (use_speaker_embedding=false) : c'est en fait une voix unique. Lui passer speakers.pth
         # le fait passer pour multi-locuteur et Coqui exige alors un nom qu'il ne sait pas utiliser.
         multi = bool(args.get("use_speaker_embedding") or cfg.get("use_speaker_embedding"))
-        if multi:
+        if multi and "speakers" not in files:
             files["speakers"] = hf_hub_download(LN_COQUI, "speakers.pth")
+        if not multi:
+            files.pop("speakers", None)
         synth = Synthesizer(tts_checkpoint=files["ckpt"], tts_config_path=files["config"],
                             tts_speakers_file=files.get("speakers"), use_cuda=DEVICE == "cuda")
         if multi and synth.tts_model.speaker_manager is None:
             synth.tts_model.speaker_manager = SpeakerManager(speaker_id_file_path=files["speakers"])
         if not multi:
             synth.tts_model.speaker_manager = None
+        # Coqui coupe le son au premier silence trouvé (do_trim_silence, actif par défaut) : la pause
+        # après « ! », « . » ou une virgule supprimait toute la fin de la phrase. Nous rognons nous-mêmes.
+        try:
+            synth.tts_config.audio["do_trim_silence"] = False
+        except Exception:
+            synth.tts_config.audio.do_trim_silence = False
         # Réglage vitesse & prosodie avant l'évaluation des locuteurs
         m = synth.tts_model
         m.length_scale = LN_LENGTH
@@ -362,8 +392,19 @@ async def tts(voice: str, request: Request, x_okapi_token: str | None = Header(N
                 cleaned = _prepare_coqui_ln(s[:400])
                 if not cleaned or not re.search(r"[a-z]", cleaned):
                     continue
-                wav = np.asarray(_coqui["synth"].tts(text=cleaned, speaker_name=_coqui["speaker"] if _coqui["multi"] else None,
-                                                     split_sentences=False), dtype=np.float32)
+                # une phrase à la fois (« Mbote! Ozali malamu? » = 2 phrases) : intonation propre à chacune
+                parts = [p for p in re.split(r"(?<=[.?!])\s+", cleaned) if re.search(r"[a-z]", p)]
+                spk = _coqui["speaker"] if _coqui["multi"] else None
+                gap = np.zeros(int(rate * pause), dtype=np.float32)
+                chunks = []
+                for part in parts:
+                    one = np.asarray(_coqui["synth"].tts(text=part, speaker_name=spk, split_sentences=False), dtype=np.float32)
+                    one = _trim_silence(one, rate, -55.0, 120)
+                    if one.size:
+                        chunks += ([gap] if chunks else []) + [one]
+                if not chunks:
+                    continue
+                wav = np.concatenate(chunks)
             else:
                 cleaned = _prepare_mms(s[:400], voice)
                 if not cleaned:
